@@ -90,3 +90,64 @@ void hud_save_config(void)
 {
     writeEEPROM();
 }
+
+// ---------------------------------------------------------------------------
+// Settings page helpers (replaces the original OLED menu entries)
+// ---------------------------------------------------------------------------
+#include "tracker/protocol_detection.h"
+
+extern serialPort_t *trackerSerial;
+extern const uint32_t baudRates[];
+extern int16_t getOffset(int16_t offset_master, int8_t offset_trim);
+extern void setEpsMode(void);
+
+void hud_offset_step(int16_t delta)
+{
+    int16_t off = masterConfig.offset + delta;
+    while (off > 180) off -= 360;
+    while (off < -180) off += 360;
+    masterConfig.offset = off;
+    OFFSET = getOffset(masterConfig.offset, masterConfig.offset_trim);
+}
+
+int16_t hud_get_effective_offset(void)
+{
+    return OFFSET;
+}
+
+uint32_t hud_get_tlm_baud(void)
+{
+    return baudRates[masterConfig.serialConfig.portConfigs[0].msp_baudrateIndex];
+}
+
+uint32_t hud_cycle_tlm_baud(void)
+{
+    uint8_t idx = masterConfig.serialConfig.portConfigs[0].msp_baudrateIndex;
+    idx++;
+    if (idx < BAUD_1200 || idx > BAUD_250000) idx = BAUD_1200;
+    masterConfig.serialConfig.portConfigs[0].msp_baudrateIndex = idx;
+    if (trackerSerial) {
+        serialSetBaudRate(trackerSerial, baudRates[idx]);
+    }
+    return baudRates[idx];
+}
+
+bool hud_feature_enabled(uint32_t mask)
+{
+    return (masterConfig.enabledFeatures & mask) != 0;
+}
+
+void hud_feature_toggle(uint32_t mask)
+{
+    if (masterConfig.enabledFeatures & mask) featureClear(mask);
+    else featureSet(mask);
+    latchActiveFeatures();
+
+    if (mask == FEATURE_AUTODETECT) {
+        if (feature(FEATURE_AUTODETECT)) enableProtocolDetection(masterConfig.telemetry_protocol);
+        else disableProtocolDetection();
+    }
+    if (mask == FEATURE_EPS) {
+        setEpsMode();
+    }
+}

@@ -695,6 +695,17 @@ static void resetConf(void)
     masterConfig.serialConfig.portConfigs[1].identifier = SERIAL_PORT_USART2;
     masterConfig.serialConfig.portConfigs[1].gps_baudrateIndex = BAUD_9600;
     masterConfig.serialConfig.portConfigs[1].functionMask = FUNCTION_GPS;
+#if defined(ESP32P4) || defined(ESP32S3)
+    // ESP32: USART3 is a virtual Wi-Fi UDP port used for telemetry forwarding
+    masterConfig.serialConfig.portConfigs[2].identifier = SERIAL_PORT_USART3;
+    masterConfig.serialConfig.portConfigs[2].telemetry_baudrateIndex = BAUD_57600;
+    masterConfig.serialConfig.portConfigs[2].functionMask = FUNCTION_TELEMETRY_FORWARD;
+#if SERIAL_PORT_COUNT > 3
+    masterConfig.serialConfig.portConfigs[3].identifier = SERIAL_PORT_USB_VCP;
+    masterConfig.serialConfig.portConfigs[3].functionMask = FUNCTION_NONE;
+#endif
+    featureSet(FEATURE_TELEMETRY);
+#endif
 
     //Softserial 1
     /*masterConfig.serialConfig.portConfigs[2].identifier = SERIAL_PORT_SOFTSERIAL1;

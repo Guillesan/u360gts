@@ -90,23 +90,37 @@ static void handle_mavlink_frame(uint32_t id, const uint8_t *p)
 {
     switch (id) {
         case MAV_MSG_GPS_RAW_INT:
-            telemetry_lat = read_i32(&p[8]) / 10;
-            telemetry_lon = read_i32(&p[12]) / 10;
-            telemetry_alt = (int16_t)(read_i32(&p[16]) / 1000);
+            // Status fields are always updated
             telemetry_speed = read_u16(&p[24]) / 100;
             telemetry_fixtype = p[28];
             telemetry_sats = p[29];
-            gotAlt = true;
-            gotFix = (telemetry_fixtype > 1);
+            // Position only with a valid 2D/3D fix: never overwrite a good
+            // GLOBAL_POSITION_INT with zeros, and never clear a pending fix.
+            if (telemetry_fixtype >= 2) {
+                int32_t lat = read_i32(&p[8]) / 10;
+                int32_t lon = read_i32(&p[12]) / 10;
+                if (lat != 0 || lon != 0) {
+                    telemetry_lat = lat;
+                    telemetry_lon = lon;
+                    telemetry_alt = (int16_t)(read_i32(&p[16]) / 1000);
+                    gotAlt = true;
+                    gotFix = true;
+                }
+            }
             break;
 
-        case MAV_MSG_GLOBAL_POSITION_INT:
-            telemetry_lat = read_i32(&p[4]) / 10;
-            telemetry_lon = read_i32(&p[8]) / 10;
-            telemetry_alt = (int16_t)(read_i32(&p[12]) / 1000);
-            gotAlt = true;
-            gotFix = (telemetry_lat != 0 || telemetry_lon != 0);
+        case MAV_MSG_GLOBAL_POSITION_INT: {
+            int32_t lat = read_i32(&p[4]) / 10;
+            int32_t lon = read_i32(&p[8]) / 10;
+            if (lat != 0 || lon != 0) {
+                telemetry_lat = lat;
+                telemetry_lon = lon;
+                telemetry_alt = (int16_t)(read_i32(&p[12]) / 1000);
+                gotAlt = true;
+                gotFix = true;
+            }
             break;
+        }
 
         case MAV_MSG_ATTITUDE:
             telemetry_roll = read_f32(&p[4]);

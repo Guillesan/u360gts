@@ -23,6 +23,12 @@ bool hud_has_mag(void);
 int16_t hud_get_offset(void);
 void hud_set_offset(int16_t off);
 void hud_save_config(void);
+void hud_offset_step(int16_t delta);
+int16_t hud_get_effective_offset(void);
+uint32_t hud_get_tlm_baud(void);
+uint32_t hud_cycle_tlm_baud(void);
+bool hud_feature_enabled(uint32_t mask);
+void hud_feature_toggle(uint32_t mask);
 
 extern positionVector_t targetPosition;
 extern positionVector_t trackerPosition;
@@ -61,7 +67,14 @@ typedef enum {
     PAGE_MENU = 1,
     PAGE_DIAG = 2,
     PAGE_WIFI = 3,
+    PAGE_CFG = 4,
 } hud_page_t;
+
+// u360gts features_e values (config/config.h is not C++-safe: it defines globals)
+#define HUD_FEAT_EASING     (1u << 9)
+#define HUD_FEAT_NOPID      (1u << 10)
+#define HUD_FEAT_EPS        (1u << 12)
+#define HUD_FEAT_AUTODETECT (1u << 14)
 
 static hud_page_t currentPage = PAGE_HUD;
 static bool wasTouched = false;
@@ -413,7 +426,8 @@ static void render_menu_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     bool b4 = touched && hit(tx, ty, 16, 362, 448, 74);
     bool b5 = touched && hit(tx, ty, 16, 448, 448, 74);
     bool b6 = touched && hit(tx, ty, 16, 534, 448, 74);
-    bool b7 = touched && hit(tx, ty, 16, 668, 448, 108);
+    bool b7 = touched && hit(tx, ty, 16, 668, 218, 108);
+    bool b8 = touched && hit(tx, ty, 246, 668, 218, 108);
 
     if (tap) {
         if (b1) {
@@ -452,6 +466,10 @@ static void render_menu_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
             trigger_flash(17);
             currentPage = PAGE_HUD;
             return;
+        } else if (b8) {
+            trigger_flash(18);
+            currentPage = PAGE_CFG;
+            return;
         }
     }
 
@@ -472,7 +490,78 @@ static void render_menu_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     draw_button(16, 362, 448, 74, wifiBtn, wifi_mgr_is_connected() ? C_GREEN : C_AMBER, b4, 14, 2);
     draw_button(16, 448, 448, 74, "DIAG / SERVO TEST", C_BORDER, b5, 15, 2);
     draw_button(16, 534, 448, 74, "SAVE CONFIG (NVS)", C_GREEN, b6, 16, 2);
-    draw_button(16, 668, 448, 108, "< BACK TO HUD", C_BORDER, b7, 17, 2);
+    draw_button(16, 668, 218, 108, "< BACK TO HUD", C_BORDER, b7, 17, 2);
+    draw_button(246, 668, 218, 108, "SETTINGS", C_CYAN, b8, 18, 2);
+}
+
+static void draw_toggle(int x, int y, int w, int h, const char *name, bool on, bool pressed, int id)
+{
+    char lbl[32];
+    snprintf(lbl, sizeof(lbl), "%s: %s", name, on ? "ON" : "OFF");
+    draw_button(x, y, w, h, lbl, on ? C_GREEN : C_BORDER, pressed, id, 2);
+}
+
+static void render_cfg_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
+{
+    esp32_virtual_home_btn = 0;
+    esp32_virtual_menu_btn = 0;
+
+    draw_text(16, 16, "SETTINGS", C_WHITE, 3);
+    if ((int32_t)(millis() - bannerUntilMs) < 0) {
+        draw_text(190, 22, statusBanner, C_CYAN, 2);
+    }
+
+    bool oMinus = touched && hit(tx, ty, 16, 84, 110, 96);
+    bool oPlus  = touched && hit(tx, ty, 354, 84, 110, 96);
+    bool baud   = touched && hit(tx, ty, 16, 192, 448, 74);
+    bool tEas   = touched && hit(tx, ty, 16, 278, 218, 74);
+    bool tEps   = touched && hit(tx, ty, 246, 278, 218, 74);
+    bool tNop   = touched && hit(tx, ty, 16, 364, 218, 74);
+    bool tAut   = touched && hit(tx, ty, 246, 364, 218, 74);
+    bool save   = touched && hit(tx, ty, 16, 450, 448, 74);
+    bool back   = touched && hit(tx, ty, 16, 668, 448, 108);
+
+    if (tap) {
+        if (oMinus)      { trigger_flash(41); hud_offset_step(-1); }
+        else if (oPlus)  { trigger_flash(42); hud_offset_step(1); }
+        else if (baud)   { trigger_flash(43); hud_cycle_tlm_baud(); }
+        else if (tEas)   { trigger_flash(44); hud_feature_toggle(HUD_FEAT_EASING); }
+        else if (tEps)   { trigger_flash(45); hud_feature_toggle(HUD_FEAT_EPS); }
+        else if (tNop)   { trigger_flash(46); hud_feature_toggle(HUD_FEAT_NOPID); }
+        else if (tAut)   { trigger_flash(47); hud_feature_toggle(HUD_FEAT_AUTODETECT); }
+        else if (save)   { trigger_flash(49); hud_save_config(); set_banner("SAVED TO NVS!"); }
+        else if (back)   { trigger_flash(50); currentPage = PAGE_MENU; return; }
+    }
+
+    draw_button(16, 84, 110, 96, "OFF -", C_BORDER, oMinus, 41, 2);
+    fill_rect(134, 84, 212, 96, C_PANEL);
+    draw_rect(134, 84, 212, 96, C_BORDER);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "OFFSET %d", (int)hud_get_offset());
+    draw_text(134 + (212 - (int)strlen(buf) * 18) / 2, 100, buf, C_AMBER, 3);
+    snprintf(buf, sizeof(buf), "efectivo %d", (int)hud_get_effective_offset());
+    draw_text(134 + (212 - (int)strlen(buf) * 12) / 2, 144, buf, C_GRAY, 2);
+    draw_button(354, 84, 110, 96, "OFF +", C_BORDER, oPlus, 42, 2);
+
+    snprintf(buf, sizeof(buf), "TLM BAUD UART1: %lu", (unsigned long)hud_get_tlm_baud());
+    draw_button(16, 192, 448, 74, buf, C_CYAN, baud, 43, 2);
+
+    draw_toggle(16, 278, 218, 74, "EASING", hud_feature_enabled(HUD_FEAT_EASING), tEas, 44);
+    draw_toggle(246, 278, 218, 74, "EPS", hud_feature_enabled(HUD_FEAT_EPS), tEps, 45);
+    draw_toggle(16, 364, 218, 74, "NOPID", hud_feature_enabled(HUD_FEAT_NOPID), tNop, 46);
+    draw_toggle(246, 364, 218, 74, "AUTODETECT", hud_feature_enabled(HUD_FEAT_AUTODETECT), tAut, 47);
+    draw_button(16, 450, 448, 74, "SAVE CONFIG (NVS)", C_GREEN, save, 49, 2);
+
+    fill_rect(16, 540, 448, 110, C_PANEL);
+    draw_rect(16, 540, 448, 110, C_BORDER);
+    draw_text(28, 552, "REENVIO TELEMETRIA (UDP)", C_WHITE, 2);
+    int apc = wifi_mgr_get_ap_clients();
+    snprintf(buf, sizeof(buf), "AP %s: %d clientes", wifi_mgr_get_ap_ssid(), apc < 0 ? 0 : apc);
+    draw_text(28, 580, buf, apc >= 0 ? C_GREEN : C_RED, 2);
+    snprintf(buf, sizeof(buf), "UDP %u  enviados: %lu", (unsigned)wifi_mgr_get_fwd_port(), (unsigned long)wifi_mgr_get_fwd_packets());
+    draw_text(28, 610, buf, C_CYAN, 2);
+
+    draw_button(16, 668, 448, 108, "< BACK TO MENU", C_BORDER, back, 50, 2);
 }
 
 static void render_diag_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
@@ -603,6 +692,8 @@ void hud_update(st7701_lcd *lcd, gt911_touch *touch)
         render_menu_page(touched, tap, tx, ty);
     } else if (currentPage == PAGE_WIFI) {
         render_wifi_page(touched, tap, tx, ty);
+    } else if (currentPage == PAGE_CFG) {
+        render_cfg_page(touched, tap, tx, ty);
     } else {
         render_diag_page(touched, tap, tx, ty);
     }

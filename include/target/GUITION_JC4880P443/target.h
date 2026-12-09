@@ -25,6 +25,12 @@
 #define UART2_TX_PIN            49
 #define UART2_RX_PIN            50
 
+// USART3: virtual port (no pins). Everything written to it is broadcast over
+// Wi-Fi UDP (telemetry forwarding / protocol conversion to a GCS).
+#define USE_USART3
+#define UART3_TX_PIN            -1
+#define UART3_RX_PIN            -1
+
 // Beeper & Status LED on JP1
 #define BEEPER
 #define BEEP_GPIO_PIN           51
@@ -51,5 +57,8 @@
 
 #define USE_VCP
 #define USE_CLI
+// Arduino.h already defines DISPLAY (0x1) in C++ units; only define it for C units
+#ifndef DISPLAY
 #define DISPLAY
-#define SERIAL_PORT_COUNT       3
+#endif
+#define SERIAL_PORT_COUNT       4

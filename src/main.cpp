@@ -20,8 +20,10 @@ static uint32_t lastHudMs = 0;
 void setup()
 {
     Serial.begin(115200);
+    Serial0.begin(115200); // UART0 / USB-UART bridge (CLI mirror)
     delay(200);
     Serial.printf("[u360gts-p4] Booting... reset_reason=%d\n", (int)esp_reset_reason());
+    Serial0.printf("[u360gts-p4] Booting... reset_reason=%d\n", (int)esp_reset_reason());
 
     // Initialize I2C_NUM_0 for GT911 touch controller (GPIO 7/8)
     Wire.begin(TP_I2C_SDA, TP_I2C_SCL);
@@ -41,6 +43,7 @@ void setup()
 
     wifi_mgr_init();
     Serial.println("[u360gts-p4] Ready!");
+    Serial0.println("[u360gts-p4] Ready! (CLI: send RRR)");
 }
 
 void loop()

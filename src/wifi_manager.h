@@ -18,3 +18,7 @@ const char *wifi_mgr_get_target_ssid(void);
 void wifi_mgr_get_ip(char *buf, size_t len);
 int wifi_mgr_get_rssi(void);
 uint32_t wifi_mgr_get_udp_packets(void);
+uint32_t wifi_mgr_get_fwd_packets(void);
+uint16_t wifi_mgr_get_fwd_port(void);
+const char *wifi_mgr_get_ap_ssid(void);
+int wifi_mgr_get_ap_clients(void);

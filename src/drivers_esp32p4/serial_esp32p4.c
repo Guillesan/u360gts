@@ -14,6 +14,8 @@ extern uint8_t esp32_usb_available(void);
 extern uint8_t esp32_usb_read(void);
 extern void esp32_usb_write(uint8_t ch);
 extern void esp32_usb_print(const char *str);
+extern void esp32_udp_out_write(uint8_t ch);
+extern uint8_t cliMode;
 
 // ============================================================================
 // USB VCP (via usb_cdc_bridge.cpp)
@@ -76,9 +78,10 @@ typedef struct {
     serialPort_t port;
     uart_port_t uartNum;
     bool initialized;
+    bool isUdp;      // virtual USART3 -> Wi-Fi UDP broadcast
 } espUartPort_t;
 
-static espUartPort_t espUarts[2];
+static espUartPort_t espUarts[3];
 
 #define UDP_TLM_RING_SIZE 2048
 static uint8_t udpRxBuf[UDP_TLM_RING_SIZE];
@@ -95,6 +98,7 @@ static uint16_t udp_ring_count(void)
 void esp32_udp_telemetry_push(const uint8_t *data, size_t len)
 {
     if (!data || len == 0) return;
+    if (cliMode) return; // keep CLI input clean while configuring
     for (size_t i = 0; i < len; i++) {
         uint16_t next = (uint16_t)((udpRxHead + 1) & (UDP_TLM_RING_SIZE - 1));
         if (next == udpRxTail) {
@@ -109,6 +113,7 @@ static int getUartIndex(USART_TypeDef *USARTx)
 {
     if (USARTx == USART1) return 0;
     if (USARTx == USART2) return 1;
+    if (USARTx == USART3) return 2;
     return -1;
 }
 
@@ -121,16 +126,25 @@ void uartWrite(serialPort_t *instance, uint8_t ch)
 {
     espUartPort_t *u = (espUartPort_t *)instance;
     if (!u || !u->initialized) return;
+    if (u->isUdp) {
+        esp32_udp_out_write(ch);
+        return;
+    }
     uart_write_bytes(u->uartNum, (const char *)&ch, 1);
+    if (u->uartNum == UART_NUM_1) {
+        // Mirror tracker port (CLI / configurator / printf) on the USB-C CDC
+        esp32_usb_write(ch);
+    }
 }
 
 uint8_t uartTotalRxBytesWaiting(serialPort_t *instance)
 {
     espUartPort_t *u = (espUartPort_t *)instance;
-    if (!u || !u->initialized) return 0;
+    if (!u || !u->initialized || u->isUdp) return 0;
     size_t len = 0;
     uart_get_buffered_data_len(u->uartNum, &len);
     if (u->uartNum == UART_NUM_1) {
+        len += esp32_usb_available();
         len += udp_ring_count();
     }
     return (len > 255) ? 255 : (uint8_t)len;
@@ -145,11 +159,17 @@ uint8_t uartTotalTxBytesFree(serialPort_t *instance)
 uint8_t uartRead(serialPort_t *instance)
 {
     espUartPort_t *u = (espUartPort_t *)instance;
-    if (!u || !u->initialized) return 0;
-    if (u->uartNum == UART_NUM_1 && udpRxHead != udpRxTail) {
-        uint8_t ch = udpRxBuf[udpRxTail];
-        udpRxTail = (uint16_t)((udpRxTail + 1) & (UDP_TLM_RING_SIZE - 1));
-        return ch;
+    if (!u || !u->initialized || u->isUdp) return 0;
+    if (u->uartNum == UART_NUM_1) {
+        // USB-C input first so CLI commands ('RRR', set, save...) arrive contiguous
+        if (esp32_usb_available()) {
+            return esp32_usb_read();
+        }
+        if (udpRxHead != udpRxTail) {
+            uint8_t ch = udpRxBuf[udpRxTail];
+            udpRxTail = (uint16_t)((udpRxTail + 1) & (UDP_TLM_RING_SIZE - 1));
+            return ch;
+        }
     }
     uint8_t ch = 0;
     uart_read_bytes(u->uartNum, &ch, 1, 0);
@@ -159,7 +179,7 @@ uint8_t uartRead(serialPort_t *instance)
 void uartSetBaudRate(serialPort_t *instance, uint32_t baudRate)
 {
     espUartPort_t *u = (espUartPort_t *)instance;
-    if (!u || !u->initialized) return;
+    if (!u || !u->initialized || u->isUdp) return;
     uart_set_baudrate(u->uartNum, baudRate);
 }
 
@@ -191,7 +211,22 @@ serialPort_t *uartOpen(USART_TypeDef *USARTx, serialReceiveCallbackPtr callback,
     if (idx < 0) return NULL;
 
     espUartPort_t *u = &espUarts[idx];
+
+    if (idx == 2) {
+        // Virtual USART3: no hardware, output goes to Wi-Fi UDP broadcast
+        u->isUdp = true;
+        u->uartNum = UART_NUM_MAX;
+        u->initialized = true;
+        u->port.vTable = &uartVTable;
+        u->port.callback = callback;
+        u->port.mode = mode;
+        u->port.baudRate = baudRate;
+        u->port.options = options;
+        return &u->port;
+    }
+
     uart_port_t num = getEspUartNum(idx);
+    u->isUdp = false;
 
     if (u->initialized) {
         uart_driver_delete(num);
