@@ -1,0 +1,92 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include "platform.h"
+#include "common/axis.h"
+#include "common/maths.h"
+#include "drivers/sensor.h"
+#include "drivers/accgyro.h"
+#include "drivers/compass.h"
+#include "drivers/timer.h"
+#include "drivers/pwm_rx.h"
+#include "drivers/serial.h"
+#include "rx/rx.h"
+#include "io/escservo.h"
+#include "io/rc_controls.h"
+#include "io/gimbal.h"
+#include "io/serial.h"
+#include "io/gps.h"
+#include "sensors/sensors.h"
+#include "sensors/barometer.h"
+#include "sensors/battery.h"
+#include "sensors/boardalignment.h"
+#include "sensors/gyro.h"
+#include "sensors/acceleration.h"
+#include "telemetry/telemetry.h"
+#include "flight/pid.h"
+#include "flight/imu.h"
+#include "flight/mixer.h"
+#include "flight/failsafe.h"
+#include "flight/navigation.h"
+#include "config/runtime_config.h"
+#include "config/config.h"
+#include "config/config_profile.h"
+#include "config/config_master.h"
+
+extern uint16_t pwmPan0;
+extern uint16_t pwmPanCalibrationPulse;
+
+uint16_t hud_get_protocol(void)
+{
+    return masterConfig.telemetry_protocol;
+}
+
+void hud_set_protocol(uint16_t proto)
+{
+    DISABLE_PROTOCOL(masterConfig.telemetry_protocol);
+    masterConfig.telemetry_protocol = proto;
+    ENABLE_PROTOCOL(masterConfig.telemetry_protocol);
+}
+
+void hud_start_cal_mag(void)
+{
+    pwmPan0 = masterConfig.pan0;
+    pwmPanCalibrationPulse = masterConfig.pan_calibration_pulse;
+    ENABLE_STATE(CALIBRATE_MAG);
+}
+
+void hud_start_cal_pan(void)
+{
+    pwmPan0 = masterConfig.pan0;
+    pwmPanCalibrationPulse = masterConfig.pan_calibration_pulse;
+    ENABLE_STATE(CALIBRATE_PAN);
+}
+
+bool hud_is_calibrating_mag(void)
+{
+    return STATE(CALIBRATE_MAG) != 0;
+}
+
+bool hud_is_calibrating_pan(void)
+{
+    return STATE(CALIBRATE_PAN) != 0;
+}
+
+bool hud_has_mag(void)
+{
+    return sensors(SENSOR_MAG) != 0;
+}
+
+int16_t hud_get_offset(void)
+{
+    return masterConfig.offset;
+}
+
+void hud_set_offset(int16_t off)
+{
+    masterConfig.offset = off;
+}
+
+void hud_save_config(void)
+{
+    writeEEPROM();
+}
