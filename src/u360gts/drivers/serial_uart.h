@@ -51,7 +51,7 @@ typedef struct {
 serialPort_t *uartOpen(USART_TypeDef *USARTx, serialReceiveCallbackPtr callback, uint32_t baudRate, portMode_t mode, portOptions_t options);
 
 // serialPort API
-#ifdef ESP32P4
+#if (defined(ESP32P4) || defined(ESP32S3)) || defined(ESP32S3)
 #define uartWrite cf_uartWrite
 #define uartRead cf_uartRead
 #define uartSetBaudRate cf_uartSetBaudRate

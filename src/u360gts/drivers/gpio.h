@@ -17,7 +17,7 @@
 
 #pragma once
 
-#if defined(STM32F10X) || defined(ESP32P4)
+#if defined(STM32F10X) || (defined(ESP32P4) || defined(ESP32S3))
 typedef enum
 {
     Mode_AIN = 0x0,
@@ -99,7 +99,7 @@ typedef enum
     Pin_All = 0xFFFF
 } GPIO_Pin;
 
-#ifndef ESP32P4
+#if !(defined(ESP32P4) || defined(ESP32S3)) && !defined(ESP32S3)
 typedef struct
 {
     uint16_t pin;
@@ -108,19 +108,19 @@ typedef struct
 } gpio_config_t;
 #endif
 
-#if !defined(UNIT_TEST) && !defined(ESP32P4)
+#if !defined(UNIT_TEST) && !(defined(ESP32P4) || defined(ESP32S3))
 static inline void digitalHi(GPIO_TypeDef *p, uint16_t i) { p->BSRR = i; }
 static inline void digitalLo(GPIO_TypeDef *p, uint16_t i)     { p->BRR = i; }
 static inline void digitalToggle(GPIO_TypeDef *p, uint16_t i) { p->ODR ^= i; }
 static inline uint16_t digitalIn(GPIO_TypeDef *p, uint16_t i) {return p->IDR & i; }
-#elif defined(ESP32P4)
+#elif (defined(ESP32P4) || defined(ESP32S3))
 void digitalHi(GPIO_TypeDef *p, uint16_t i);
 void digitalLo(GPIO_TypeDef *p, uint16_t i);
 void digitalToggle(GPIO_TypeDef *p, uint16_t i);
 uint16_t digitalIn(GPIO_TypeDef *p, uint16_t i);
 #endif
 
-#ifndef ESP32P4
+#if !(defined(ESP32P4) || defined(ESP32S3)) && !defined(ESP32S3)
 void gpioInit(GPIO_TypeDef *gpio, gpio_config_t *config);
 #endif
 void gpioExtiLineConfig(uint8_t portsrc, uint8_t pinsrc);

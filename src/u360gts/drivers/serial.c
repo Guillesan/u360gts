@@ -42,6 +42,7 @@ void serialWrite(serialPort_t *instance, uint8_t ch)
 
 uint8_t serialRxBytesWaiting(serialPort_t *instance)
 {
+    if (!instance) return 0;
     return instance->vTable->serialTotalRxWaiting(instance);
 }
 
@@ -52,6 +53,7 @@ uint8_t serialTxBytesFree(serialPort_t *instance)
 
 uint8_t serialRead(serialPort_t *instance)
 {
+    if (!instance) return 0;
     return instance->vTable->serialRead(instance);
 }
 

@@ -59,7 +59,7 @@ static float magGain[3] = { 1.0f, 1.0f, 1.0f };
 
 static const hmc5883Config_t *hmc5883Config = NULL;
 
-#ifndef ESP32P4
+#if !(defined(ESP32P4) || defined(ESP32S3)) && !defined(ESP32S3)
 void MAG_DATA_READY_EXTI_Handler(void)
 {
     if (EXTI_GetITStatus(hmc5883Config->exti_line) == RESET) {
@@ -162,7 +162,7 @@ void hmc5883lInit(void)
     int32_t xyz_total[3] = { 0, 0, 0 }; // 32 bit totals so they won't overflow.
     bool bret = true;           // Error indicator
 
-#ifndef ESP32P4
+#if !(defined(ESP32P4) || defined(ESP32S3)) && !defined(ESP32S3)
     gpio_config_t gpio;
 
     if (hmc5883Config) {

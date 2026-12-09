@@ -17,7 +17,7 @@
 
 #pragma once
 
-#ifdef ESP32P4
+#if (defined(ESP32P4) || defined(ESP32S3)) || defined(ESP32S3)
 
 #define ATOMIC_BLOCK(prio) for (int __atomic_once = ((void)(prio), 1); __atomic_once; __atomic_once = 0)
 #define ATOMIC_BLOCK_NB(prio) ATOMIC_BLOCK(prio)

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifdef ESP32P4
+#if defined(ESP32P4) || defined(ESP32S3)
 
 // STM32 compatibility types so Cleanflight / u360gts headers compile unmodified
 typedef void GPIO_TypeDef;
@@ -50,6 +50,6 @@ static inline uint8_t GPIO_ReadInputDataBit(GPIO_TypeDef *port, uint16_t pin) {
 #define __enable_irq()
 #endif
 
-#endif // ESP32P4
+#endif // ESP32P4 || ESP32S3
 
 #include "target.h"

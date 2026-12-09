@@ -23,7 +23,7 @@ typedef enum I2CDevice {
     I2CDEV_MAX = I2CDEV_2,
 } I2CDevice;
 
-#ifdef ESP32P4
+#if (defined(ESP32P4) || defined(ESP32S3)) || defined(ESP32S3)
 #define i2cInit cf_i2cInit
 #define i2cWrite cf_i2cWrite
 #define i2cRead cf_i2cRead

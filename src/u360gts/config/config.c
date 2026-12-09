@@ -81,7 +81,7 @@
 
 void useRcControlsConfig(modeActivationCondition_t *modeActivationConditions, escAndServoConfig_t *escAndServoConfigToUse, pidProfile_t *pidProfileToUse);
 
-#ifdef ESP32P4
+#if (defined(ESP32P4) || defined(ESP32S3)) || defined(ESP32S3)
 #define FLASH_PAGE_SIZE 2048
 #define FLASH_PAGE_COUNT 128
 #define FLASH_TO_RESERVE_FOR_CONFIG 0x1000
@@ -705,6 +705,12 @@ static void resetConf(void)
     masterConfig.serialConfig.portConfigs[3].functionMask = FUNCTION_NONE;
 #endif
     featureSet(FEATURE_TELEMETRY);
+    featureSet(FEATURE_VBAT);
+#endif
+#if defined(LILYGO_T_HMI)
+    // T-HMI runs from a single Li-ion cell; with USB (no battery) the BAT pin
+    // reads ~4.7 V, so allow up to 5.0 V/cell to keep autodetect at 1S
+    masterConfig.batteryConfig.vbatmaxcellvoltage = 50;
 #endif
 
     //Softserial 1
@@ -1050,7 +1056,7 @@ void validateAndFixConfig(void)
 void initEEPROM(void)
 {
     BUILD_BUG_ON(sizeof(master_t) > FLASH_TO_RESERVE_FOR_CONFIG);
-#ifdef ESP32P4
+#if (defined(ESP32P4) || defined(ESP32S3)) || defined(ESP32S3)
     esp32_nvs_load();
 #endif
 }
@@ -1108,7 +1114,7 @@ void writeEEPROM(void)
     masterConfig.chk = 0; // erase checksum before recalculating
     masterConfig.chk = calculateChecksum((const uint8_t *) &masterConfig, sizeof(master_t));
 
-#ifdef ESP32P4
+#if (defined(ESP32P4) || defined(ESP32S3)) || defined(ESP32S3)
     memcpy(esp32_eeprom_buf, &masterConfig, sizeof(master_t));
     if (!esp32_nvs_save() || !isEEPROMContentValid()) {
         failureMode(FAILURE_FLASH_WRITE_FAILED);

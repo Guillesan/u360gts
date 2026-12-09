@@ -1,5 +1,4 @@
 #pragma once
 
-void audio_ui_init(void);
-void audio_play_tap(void);
-void audio_play_confirm(void);
+static inline void audio_ui_init(void) {}
+static inline void audio_ui_play_tap(void) {}

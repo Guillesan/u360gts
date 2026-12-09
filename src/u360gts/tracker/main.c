@@ -831,7 +831,7 @@ void updateServoTest(void){
 void updateReadTelemetry(void){
 	int count = 0;
 	if (serialRxBytesWaiting(trackerSerial) > 0){
-		while (count < 64 && serialRxBytesWaiting(trackerSerial) > 0) {
+		while (count < 256 && serialRxBytesWaiting(trackerSerial) > 0 && !gotFix) {
 			uint8_t c = serialRead(trackerSerial);
 			count++;
 
