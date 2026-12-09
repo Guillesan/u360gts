@@ -33,6 +33,43 @@ static const IPAddress AP_MASK(255, 255, 255, 0);
 static const IPAddress AP_BCAST(192, 168, 50, 255);
 static bool apStarted = false;
 static bool staWasConnected = false;
+static bool apWanted = true;
+#if defined(GUITION_JC4880P443)
+static const wifi_power_t txLevels[] = { WIFI_POWER_8_5dBm, WIFI_POWER_11dBm, WIFI_POWER_13dBm,
+                                         WIFI_POWER_15dBm, WIFI_POWER_17dBm, WIFI_POWER_19_5dBm };
+static const uint8_t txLevelsDbm10[] = { 85, 110, 130, 150, 170, 195 };
+static uint8_t txIdx = 0; // 8.5 dBm default on P4 + C6
+#else
+static const wifi_power_t txLevels[] = { WIFI_POWER_19_5dBm, WIFI_POWER_8_5dBm, WIFI_POWER_11dBm,
+                                         WIFI_POWER_13dBm, WIFI_POWER_15dBm, WIFI_POWER_17dBm };
+static const uint8_t txLevelsDbm10[] = { 195, 85, 110, 130, 150, 170 };
+static uint8_t txIdx = 0; // default (max) on T-HMI
+#endif
+static volatile uint32_t staDisconnects = 0;
+static volatile uint8_t staLastReason = 0;
+
+static void wifi_event_handler(WiFiEvent_t event, WiFiEventInfo_t info)
+{
+    switch (event) {
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+            staDisconnects++;
+            staLastReason = info.wifi_sta_disconnected.reason;
+            Serial.printf("[wifi] STA lost: reason=%u (%s) rssi=%d t=%lus n=%lu\n",
+                          (unsigned)info.wifi_sta_disconnected.reason,
+                          WiFi.disconnectReasonName((wifi_err_reason_t)info.wifi_sta_disconnected.reason),
+                          (int)info.wifi_sta_disconnected.rssi,
+                          (unsigned long)(millis() / 1000), (unsigned long)staDisconnects);
+            break;
+        case ARDUINO_EVENT_WIFI_AP_STACONNECTED:
+            Serial.printf("[wifi] AP client joined (%d)\n", (int)WiFi.softAPgetStationNum());
+            break;
+        case ARDUINO_EVENT_WIFI_AP_STADISCONNECTED:
+            Serial.printf("[wifi] AP client left (%d)\n", (int)WiFi.softAPgetStationNum());
+            break;
+        default:
+            break;
+    }
+}
 
 static wifi_target_t currentTarget = WIFI_TARGET_ELRS;
 static WiFiUDP udpElrs;
@@ -70,17 +107,11 @@ static void udp_out_flush(void)
     if (udpOutLen < 256 && (millis() - udpOutLastByteMs) < 5) return;
 
     bool sent = false;
-    // 1) Own AP (u360gts-xxx) when someone is connected to it
+    // Only to our own AP (u360gts-xxx). Never broadcast back into the link
+    // network (ELRS backpack / mLRS): the GCS can already get the telemetry
+    // there directly, and the backpack would relay our MAVLink up the link.
     if (apStarted && WiFi.softAPgetStationNum() > 0) {
         udp_send(AP_BCAST);
-        sent = true;
-    }
-    // 2) The link network (ELRS backpack / mLRS) we are a client of
-    if (WiFi.status() == WL_CONNECTED) {
-        IPAddress ip = WiFi.localIP();
-        IPAddress mask = WiFi.subnetMask();
-        IPAddress bcast((uint32_t)ip | ~(uint32_t)mask);
-        udp_send(bcast);
         sent = true;
     }
     udpOutLen = 0;
@@ -96,17 +127,19 @@ void wifi_mgr_init(void)
 void wifi_mgr_reconnect(void)
 {
     if (!wifiStarted) {
-        WiFi.mode(WIFI_AP_STA);
-#if defined(GUITION_JC4880P443)
-        WiFi.setTxPower(WIFI_POWER_8_5dBm); // needed on Guition P4 + C6 (esp_hosted)
-#else
+        WiFi.onEvent(wifi_event_handler);
+        WiFi.mode(apWanted ? WIFI_AP_STA : WIFI_STA);
+#if !defined(GUITION_JC4880P443)
         WiFi.setSleep(false);
 #endif
+        WiFi.setTxPower(txLevels[txIdx]);
         WiFi.setAutoReconnect(true);
-        WiFi.softAPConfig(AP_IP, AP_IP, AP_MASK);
-        apStarted = WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
-        Serial.printf("[wifi] AP %s %s (%s)\n", AP_SSID, apStarted ? "UP" : "FAILED",
-                      WiFi.softAPIP().toString().c_str());
+        if (apWanted) {
+            WiFi.softAPConfig(AP_IP, AP_IP, AP_MASK);
+            apStarted = WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
+            Serial.printf("[wifi] AP %s %s (%s)\n", AP_SSID, apStarted ? "UP" : "FAILED",
+                          WiFi.softAPIP().toString().c_str());
+        }
         wifiStarted = true;
     } else {
         WiFi.disconnect(false);
@@ -237,4 +270,51 @@ const char *wifi_mgr_get_ap_ssid(void)
 int wifi_mgr_get_ap_clients(void)
 {
     return apStarted ? (int)WiFi.softAPgetStationNum() : -1;
+}
+
+bool wifi_mgr_get_ap_enabled(void)
+{
+    return apWanted;
+}
+
+void wifi_mgr_set_ap_enabled(bool en)
+{
+    apWanted = en;
+    if (!wifiStarted) return;
+    if (en && !apStarted) {
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.softAPConfig(AP_IP, AP_IP, AP_MASK);
+        apStarted = WiFi.softAP(AP_SSID, AP_PASS, WiFi.channel() ? WiFi.channel() : 1, 0, 4);
+        WiFi.setTxPower(txLevels[txIdx]);
+        Serial.printf("[wifi] AP %s %s\n", AP_SSID, apStarted ? "UP" : "FAILED");
+    } else if (!en && apStarted) {
+        WiFi.softAPdisconnect(false);
+        WiFi.mode(WIFI_STA);
+        WiFi.setTxPower(txLevels[txIdx]);
+        apStarted = false;
+        Serial.printf("[wifi] AP %s OFF\n", AP_SSID);
+    }
+}
+
+float wifi_mgr_get_txpower_dbm(void)
+{
+    return txLevelsDbm10[txIdx] / 10.0f;
+}
+
+float wifi_mgr_cycle_txpower(void)
+{
+    txIdx = (uint8_t)((txIdx + 1) % (sizeof(txLevelsDbm10) / sizeof(txLevelsDbm10[0])));
+    if (wifiStarted) WiFi.setTxPower(txLevels[txIdx]);
+    Serial.printf("[wifi] TX power %.1f dBm\n", txLevelsDbm10[txIdx] / 10.0f);
+    return wifi_mgr_get_txpower_dbm();
+}
+
+uint32_t wifi_mgr_get_sta_drops(void)
+{
+    return staDisconnects;
+}
+
+uint8_t wifi_mgr_get_sta_last_reason(void)
+{
+    return staLastReason;
 }

@@ -520,9 +520,13 @@ static void render_cfg_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     bool tAut   = touched && hit(tx, ty, 246, 364, 218, 74);
     bool save   = touched && hit(tx, ty, 16, 450, 448, 74);
     bool back   = touched && hit(tx, ty, 16, 668, 448, 108);
+    bool tAp    = touched && hit(tx, ty, 16, 534, 218, 54);
+    bool tTx    = touched && hit(tx, ty, 246, 534, 218, 54);
 
     if (tap) {
-        if (oMinus)      { trigger_flash(41); hud_offset_step(-1); }
+        if (tAp)         { trigger_flash(51); wifi_mgr_set_ap_enabled(!wifi_mgr_get_ap_enabled()); }
+        else if (tTx)    { trigger_flash(52); wifi_mgr_cycle_txpower(); }
+        else if (oMinus)      { trigger_flash(41); hud_offset_step(-1); }
         else if (oPlus)  { trigger_flash(42); hud_offset_step(1); }
         else if (baud)   { trigger_flash(43); hud_cycle_tlm_baud(); }
         else if (tEas)   { trigger_flash(44); hud_feature_toggle(HUD_FEAT_EASING); }
@@ -552,14 +556,19 @@ static void render_cfg_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     draw_toggle(246, 364, 218, 74, "AUTODETECT", hud_feature_enabled(HUD_FEAT_AUTODETECT), tAut, 47);
     draw_button(16, 450, 448, 74, "SAVE CONFIG (NVS)", C_GREEN, save, 49, 2);
 
-    fill_rect(16, 540, 448, 110, C_PANEL);
-    draw_rect(16, 540, 448, 110, C_BORDER);
-    draw_text(28, 552, "REENVIO TELEMETRIA (UDP)", C_WHITE, 2);
+    char apBtn[24], txBtn[24];
+    snprintf(apBtn, sizeof(apBtn), "AP PROPIO: %s", wifi_mgr_get_ap_enabled() ? "ON" : "OFF");
+    snprintf(txBtn, sizeof(txBtn), "TX WIFI %.1fdBm", wifi_mgr_get_txpower_dbm());
+    draw_button(16, 534, 218, 54, apBtn, wifi_mgr_get_ap_enabled() ? C_GREEN : C_BORDER, tAp, 51, 2);
+    draw_button(246, 534, 218, 54, txBtn, C_AMBER, tTx, 52, 2);
+
     int apc = wifi_mgr_get_ap_clients();
-    snprintf(buf, sizeof(buf), "AP %s: %d clientes", wifi_mgr_get_ap_ssid(), apc < 0 ? 0 : apc);
-    draw_text(28, 580, buf, apc >= 0 ? C_GREEN : C_RED, 2);
-    snprintf(buf, sizeof(buf), "UDP %u  enviados: %lu", (unsigned)wifi_mgr_get_fwd_port(), (unsigned long)wifi_mgr_get_fwd_packets());
-    draw_text(28, 610, buf, C_CYAN, 2);
+    snprintf(buf, sizeof(buf), "%s: %d cli  UDP %u: %lu", wifi_mgr_get_ap_ssid(), apc < 0 ? 0 : apc,
+             (unsigned)wifi_mgr_get_fwd_port(), (unsigned long)wifi_mgr_get_fwd_packets());
+    draw_text(16, 600, buf, C_CYAN, 2);
+    snprintf(buf, sizeof(buf), "Cortes ELRS: %lu  motivo: %u",
+             (unsigned long)wifi_mgr_get_sta_drops(), (unsigned)wifi_mgr_get_sta_last_reason());
+    draw_text(16, 630, buf, wifi_mgr_get_sta_drops() ? C_AMBER : C_GRAY, 2);
 
     draw_button(16, 668, 448, 108, "< BACK TO MENU", C_BORDER, back, 50, 2);
 }
