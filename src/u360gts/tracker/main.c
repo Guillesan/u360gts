@@ -151,7 +151,8 @@ void updateProtocolDetection(void);
 void protocolInit(uint16_t protocol);
 void trackingInit(void);
 void telemetryPortInit(void);
-void setHomeByLocalGps(positionVector_t *tracker, int32_t lat, int32_t lon, int16_t alt, bool home_updated, bool beep);
+void setHomeByLocalGps(positionVector_t *tracker, int32_t lat, int32_t lon, int16_t alt, bool home_updated, bool beep, bool save);
+void setPanInverted(bool invert);
 void calcTelemetryFrequency(void);
 uint8_t filterTiltAngle(uint8_t target);
 void servosInit(void);
@@ -174,6 +175,13 @@ unsigned long calib_timer;
 //HOME
 unsigned long home_timer;
 unsigned long home_timer_reset;
+// Continuous home update throttling (issue #138): persist the home to flash
+// only when it moved more than CONTINUOUS_HOME_SAVE_DELTA (1e-6 degrees,
+// ~5 m) and at most once per CONTINUOUS_HOME_SAVE_INTERVAL_MS, otherwise the
+// config flash page would be erased and reprogrammed at loop rate
+#define CONTINUOUS_HOME_SAVE_DELTA 50
+#define CONTINUOUS_HOME_SAVE_INTERVAL_MS 5000
+unsigned long lastContinuousHomeSave = 0;
 
 //PID stuff
 long Error[11];
@@ -398,6 +406,43 @@ void trackingInit(void){
 	telemetry_millis = millis();
 }
 
+// Issue #168: while a `heading` command is active, echo the current heading
+// over the serial port every 100ms so external tools (calibration scripts,
+// GUI logs) can follow the pan servo response automatically. Every `heading`
+// command (re)starts the session; it ends when the commanded heading is
+// reached (3 consecutive samples within 2 degrees) or after 10 seconds.
+void updateHeadingEcho(void)
+{
+	static uint32_t seenStartMs = 0;
+	static uint32_t lastEchoMs = 0;
+	static uint8_t arrivedCount = 0;
+
+	if (!headingEchoActive)
+		return;
+
+	if (headingEchoStartMs != seenStartMs) {	// (re)started by a `heading` command
+		seenStartMs = headingEchoStartMs;
+		arrivedCount = 0;
+	}
+
+	if (millis() - seenStartMs > 10000) {
+		headingEchoActive = 0;
+		return;
+	}
+
+	if (millis() - lastEchoMs >= 100) {
+		lastEchoMs = millis();
+		printf("HEADING: %d.%d\r\n", trackerPosition.heading / 10, trackerPosition.heading % 10);
+
+		if (calculateDeltaHeading(trackerPosition.heading, targetPosition.heading) <= 20) {
+			if (++arrivedCount >= 3)
+				headingEchoActive = 0;
+		} else {
+			arrivedCount = 0;
+		}
+	}
+}
+
 void tracker_loop(void)
 {
 
@@ -434,6 +479,8 @@ void tracker_loop(void)
 		updateTargetPosition();
 
 		updateHeading();
+
+		updateHeadingEcho();
 
 		updateMenuButton();
 
@@ -747,12 +794,12 @@ void setHomeByLastSaved(positionVector_t *tracker) {
 
 }
 
-void setHomeByLocalGps(positionVector_t *tracker, int32_t lat, int32_t lon, int16_t alt, bool home_updated, bool beep) {
+void setHomeByLocalGps(positionVector_t *tracker, int32_t lat, int32_t lon, int16_t alt, bool home_updated, bool beep, bool save) {
   tracker->lat = lat;
   tracker->lon = lon;
   tracker->alt = alt;
 
-  setTelemetryHome(lat,lon,alt, true);
+  setTelemetryHome(lat,lon,alt, save);
 
   if(feature(FEATURE_DEBUG)) {
 	  tracker->lat = 47403583; tracker->lon = 8535850; tracker->alt = 474;
@@ -792,9 +839,9 @@ void updateBatteryStatus(void){
 void updateFixedPages(void){
 
 	displayPageIndex =
-			PAGE_GPS * (displayPageIndex == PAGE_TELEMETRY && feature(FEATURE_GPS) && !PROTOCOL(TP_MFD)) + \
-			PAGE_BATTERY * ((displayPageIndex == PAGE_TELEMETRY && !feature(FEATURE_GPS) && (feature(FEATURE_VBAT) || feature(FEATURE_RSSI_ADC) || (masterConfig.rxConfig.rssi_channel > 0))) || (displayPageIndex == PAGE_GPS && (feature(FEATURE_VBAT) || feature(FEATURE_RSSI_ADC) || (masterConfig.rxConfig.rssi_channel > 0)))) + \
-			PAGE_TELEMETRY * (displayPageIndex == 0);
+			PAGE_GPS       *  (displayPageIndex == PAGE_TELEMETRY && feature(FEATURE_GPS) && !PROTOCOL(TP_MFD)) + \
+			PAGE_BATTERY   * ((displayPageIndex == PAGE_TELEMETRY && !feature(FEATURE_GPS) && (feature(FEATURE_VBAT) || feature(FEATURE_RSSI_ADC) || (masterConfig.rxConfig.rssi_channel > 0))) || (displayPageIndex == PAGE_GPS && (feature(FEATURE_VBAT) || feature(FEATURE_RSSI_ADC) || (masterConfig.rxConfig.rssi_channel > 0)))) + \
+			PAGE_TELEMETRY *  (displayPageIndex == 0);
 	if(displayPageIndex !=0 ){
 		//Show fixed page
 		displayShowFixedPage(displayPageIndex);
@@ -829,17 +876,28 @@ void updateServoTest(void){
 }
 
 void updateReadTelemetry(void){
+	bool rxReceived = false;
 	int count = 0;
-	if (serialRxBytesWaiting(trackerSerial) > 0){
-		while (count < 64 && serialRxBytesWaiting(trackerSerial) > 0) {
+
+	// In CLI mode the port belongs to cliProcess(): never consume its bytes.
+	// ESP32 port: bounded drain that stops at each new fix, so position
+	// messages arriving in one Wi-Fi/UDP burst are each processed (and counted
+	// in the telemetry Hz) instead of being collapsed into a single fix.
+	if (!cliMode) {
+		while (count < 256 && serialRxBytesWaiting(trackerSerial) > 0 && !gotFix) {
 			uint8_t c = serialRead(trackerSerial);
 			count++;
 
 			evaluateOtherData(trackerSerial,c);
 
+			if (cliMode)
+				break;	// cliEnter triggered mid-drain: the rest belongs to cliProcess()
+
+			rxReceived = true;
+
 			LED0_ON;
 
-			if(!PROTOCOL(TP_SERVOTEST) && !cliMode)
+			if(!PROTOCOL(TP_SERVOTEST))
 				encodeTargetData(c);
 
 			if(!PROTOCOL(TP_SERVOTEST)) {
@@ -848,7 +906,9 @@ void updateReadTelemetry(void){
 				lostTelemetry_timer = 0;
 			}
 		}
-	} else {
+	}
+
+	if (!rxReceived && !gotFix) {
 		LED0_OFF;
 		gotTelemetry = false;
 	}
@@ -953,6 +1013,7 @@ void calcEstimatedPosition(){
 
 void updateHeading(void){
 	// we update the heading every 14ms to get as many samples into the smooth array as possible
+	// 71.4Htz which drives the PID loop
 	if (millis() > time) {
 		time = millis() + 14;
 		trackerPosition.heading = getHeading();
@@ -985,12 +1046,14 @@ void updateMenuButton(void){
 			/*
 			 * 	SI EL OFFSET EST� MODIFICADO, RESETEARLO
 			 */
-			if(menuState && !cliMode) {
+			//if(menuState && !cliMode) {
+			if(menuState) {
 				//MENU MODE
 				if (!currentState && calib_timer == 0) {
 					calib_timer = millis();
 				} else if (currentState && millis() - calib_timer < 1000) {
 					proccessMenu(MENU_BUTTON);
+					printf("proccessMenu(MENU_BUTTON)\n"); 
 					calib_timer = 0;
 				} else if (currentState && millis() - calib_timer < 1500) {
 					//button not pressed long enough
@@ -1015,6 +1078,7 @@ void updateMenuButton(void){
 					calib_timer = 0;
 					home_timer = 0;
 					enterMenuMode();
+					printf("enterMenuMode()\n"); 
 				}
 			}
 		// When trim offset is enabled, this button decrease the offset one unit
@@ -1029,7 +1093,6 @@ void updateMenuButton(void){
 				//FIX ME: RESET OFFSET TRIM
 			}
 		}
-
 		previousState = currentState;
 	}
 }
@@ -1057,6 +1120,7 @@ void updateSetHomeButton(void){
 					home_timer = millis();
 				} else if (homeButtonCurrentState && (millis() - home_timer < 1000)) {
 					proccessMenu(HOME_BUTTON);
+					printf("proccessMenu(HOME_BUTTON)\n"); 
 					home_timer = 0;
 				}
 			// Modo HOME
@@ -1071,7 +1135,7 @@ void updateSetHomeButton(void){
 						setHomeByTelemetry(&trackerPosition, &targetPosition);
 					// By local GPS because telemetry hasn't got enought sats and we don't want wait more time.
 					else if(!homeSet && couldLolcalGpsSetHome(true)){
-						setHomeByLocalGps(&trackerPosition,GPS_coord[LAT]/10,GPS_coord[LON]/10,GPS_altitude,false,true);
+						setHomeByLocalGps(&trackerPosition,GPS_coord[LAT]/10,GPS_coord[LON]/10,GPS_altitude,false,true,true);
 					}
 				// RESET HOME
 				} else if (homeButtonCurrentState && (millis() - home_timer > 2000) && !PROTOCOL(TP_MFD)) {
@@ -1125,14 +1189,25 @@ void updateSetHomeByGPS(void){
 		homeReset = false;
 		home_timer_reset = 0;
 		//if((!homeSet || (homeSet && homeSet_BY_GPS)) && feature(FEATURE_GPS) && STATE(GPS_FIX) && (GPS_numSat >= masterConfig.home_min_sats)) // || GPS_numSat>3))
-		setHomeByLocalGps(&trackerPosition,GPS_coord[LAT]/10,GPS_coord[LON]/10,GPS_altitude,false,true);
+		setHomeByLocalGps(&trackerPosition,GPS_coord[LAT]/10,GPS_coord[LON]/10,GPS_altitude,false,true,true);
 		if(masterConfig.gpsConfig.homeBeeper)
 			  beeper(BEEPER_ARMING_GPS_FIX);
 	} else if(!homeSet && couldLolcalGpsSetHome(false)) {
 		homeReset = true;
 		home_timer_reset = 0;
 	} else if(masterConfig.update_home_by_local_gps == 1 && homeSet && couldLolcalGpsSetHome(false)){
-		setHomeByLocalGps(&trackerPosition,GPS_coord[LAT]/10,GPS_coord[LON]/10,GPS_altitude,true,false);
+		// Issue #138: refresh the RAM home values on every iteration, but
+		// only persist to flash when the position actually moved (more than
+		// CONTINUOUS_HOME_SAVE_DELTA) and at most once per
+		// CONTINUOUS_HOME_SAVE_INTERVAL_MS
+		int32_t newLat = GPS_coord[LAT]/10;
+		int32_t newLon = GPS_coord[LON]/10;
+		bool save = (millis() - lastContinuousHomeSave >= CONTINUOUS_HOME_SAVE_INTERVAL_MS) &&
+			(abs(newLat - masterConfig.home_lat) > CONTINUOUS_HOME_SAVE_DELTA ||
+			 abs(newLon - masterConfig.home_lon) > CONTINUOUS_HOME_SAVE_DELTA);
+		setHomeByLocalGps(&trackerPosition,newLat,newLon,GPS_altitude,true,false,save);
+		if(save)
+			lastContinuousHomeSave = millis();
 	} else if(!homeSet && couldTelemetrySetHome()){
 		setHomeByTelemetry(&trackerPosition, &targetPosition);
 		if(masterConfig.gpsConfig.homeBeeper)
@@ -1190,7 +1265,8 @@ void updateTracking(void){
 		}
 
 		if(trackingStarted)  {
-			if(lostTelemetry == true && !cliMode){
+			// assime lostTelemetry true when using TP_SERVOTEST
+			if(lostTelemetry == true && !cliMode && !PROTOCOL(TP_SERVOTEST)){
 				pwmWriteServo(masterConfig.pan_pin,masterConfig.pan0);
 				return;
 			}
@@ -1203,8 +1279,9 @@ void updateTracking(void){
 				  pwmWriteServo(masterConfig.pan_pin,pwmPan);
 				  gotNewHeading = false;
 			}
-
-			if(!(OFFSET_TRIM_STATE == TRIM_STATE_DISABLED_BY_USER))
+			
+			// once tracking has started cannot enter menu mode, except for when using Pan TP_SERVOTEST
+			if(!(OFFSET_TRIM_STATE == TRIM_STATE_DISABLED_BY_USER) && !PROTOCOL(TP_SERVOTEST))
 				OFFSET_TRIM_STATE = TRIM_STATE_ENABLED;
 
 		} else {
@@ -1229,6 +1306,9 @@ void exitMenuMode(void) {
 
 void processMenuRoot(void){
 	menuOption = indexMenuOption % (OP_EXIT+1);
+	
+	printf("ProcessMenuRoot(%d)\n", menuOption);	
+	
 	if(menuOption == OP_EXIT) {
 		writeEEPROM();
 		systemReset();
@@ -1244,6 +1324,9 @@ void processMenuRoot(void){
 		menuState = MENU_EASING;
 	else if(menuOption == OP_TELEMETRY)
 		menuState = MENU_TELEMETRY;
+	// pan testing
+	else if(menuOption == OP_PAN)
+		menuState = MENU_PAN;
 	else
 		menuState = MENU_ROOT;
 }
@@ -1382,12 +1465,46 @@ void processMenuTelemetryBaudrate(void){
 	indexMenuOption = OP_TELMETRY_SAVE;
 }
 
+// pan testing
+void processMenuPan(void) {
+	
+	menuOption = indexMenuOption % (OP_PAN_EXIT+1);
+	if(menuOption == OP_PAN_EXIT)
+	{	
+		menuState = MENU_ROOT;
+		indexMenuOption = OP_EXIT;
+		return;
+	}
+	else {
+		if(menuOption == OP_PAN_0_DEGREE) {
+			//printf("Moving pan servo to 0 deg\n");
+			SERVOTEST_HEADING=0;
+		} else if(menuOption == OP_PAN_90_DEGREE) {
+			//printf("Moving pan servo to 90 deg\n");
+			SERVOTEST_HEADING=90;	
+		} else if(menuOption == OP_PAN_180_DEGREE) {
+			//printf("Moving pan servo to 180 deg\n");
+			SERVOTEST_HEADING=180;		
+		} else if(menuOption == OP_PAN_270_DEGREE) {
+			//printf("Moving pan servo to 270 deg\n");
+			SERVOTEST_HEADING=270;	
+		}
+		exitMenuMode();
+		// from serial_cli.c
+		DISABLE_PROTOCOL(masterConfig.telemetry_protocol);
+		ENABLE_PROTOCOL(TP_SERVOTEST);
+		ENABLE_SERVO(SERVOPAN_MOVE);
+	}
+}
+
 void proccessMenu(uint8_t menuButton) {
 
 	if(menuButton == MENU_BUTTON) {
 		indexMenuOption++;
-		showMainMenuPage();
+		//showMainMenuPage();
 	} else if(menuButton == HOME_BUTTON) {
+		
+		printf("Processing MenuState=%d\n", menuState);
 		// root
 		if(menuState == MENU_ROOT) {
 			processMenuRoot();
@@ -1414,12 +1531,16 @@ void proccessMenu(uint8_t menuButton) {
 		// Telemetry Baudrate
 		} else if (menuState == MENU_TELEMETRY_BAUDRATE) {
 			processMenuTelemetryBaudrate();
+		// For Testing Set Pan
+		} else if (menuState == MENU_PAN) {
+			processMenuPan();
 		}
 		if(menuState != MENU_EPS_DISTANCEGAIN && menuState != MENU_EPS_FREQUENCY)
 			indexMenuOption=0;
-		displayShowFixedPage(PAGE_MENU);
+		// detect if exitMenuMode() was called
+		//if (menuState != MENU_IDEL)
+		//	 displayShowFixedPage(PAGE_MENU);
 	}
-
 }
 
 float map(long x, long in_min, long in_max, long out_min, long out_max)
@@ -1434,10 +1555,12 @@ void saveLastTilt(bool writteEeprom){
 	}
 }
 
+// updated this procedure to improve calibration success
 void updateCalibratePan()
 {
 	uint16_t deltaHeading;
-	float slope;
+	//float slope;
+	
 	// ENABLE CALIBRATING PAN0 PROCCESS
     if (STATE(CALIBRATE_PAN)) {
     	servoPanTimer = millis();
@@ -1449,7 +1572,7 @@ void updateCalibratePan()
         masterConfig.pan0_calibrated = 0;
         minPwmPan = 1500;
         maxPwmPan = 1500;
-        maxDeltaHeading = 0;
+        maxDeltaHeading = 0;             // not used
         if(masterConfig.mag_calibrated == 0) {
                 	ENABLE_STATE(CALIBRATE_MAG);
         }
@@ -1460,19 +1583,19 @@ void updateCalibratePan()
     //CALIBRATING PWMPAN0
     if(PROTOCOL(TP_CALIBRATING_PAN0) && !PROTOCOL(TP_CALIBRATING_MAG)){
     	if(masterConfig.pan0_calibrated == 0){
-			// CALCULATING MIN AND MAX PAN0
+			// CALCULATING MIN AND MAX PAN0 at 10Htz = 100, 5Hz = 200
 			if(millis() - servoPanTimer > 100 && (pwmPanState == FINDING_OUT_MIN_PWMPAN0 || pwmPanState == FINDING_OUT_MAX_PWMPAN0)){
 				trackerPosition.heading = getHeading();
 				deltaHeading = calculateDeltaHeading(trackerPosition.heading,targetPosition.heading);
-				if (deltaHeading > 2){
+				if (deltaHeading > 0){            // was previously 2
 					// SERVO IS STILL MOVING
 					targetPosition.heading = trackerPosition.heading;
 					if(pwmPanState == FINDING_OUT_MIN_PWMPAN0) {
-						pwmPan++;
+						pwmPan+=2;  // was ++
 						if(pwmPan > maxPwmPan + 100)
 							pwmPan = minPwmPan - 100;
 					} else if(pwmPanState == FINDING_OUT_MAX_PWMPAN0){
-						pwmPan--;
+						pwmPan-=2;  // was --
 						if(pwmPan < minPwmPan - 100)
 							pwmPan = maxPwmPan + 100;
 					}
@@ -1493,13 +1616,14 @@ void updateCalibratePan()
 				}
 				servoPanTimer = millis();
 			}
-			//CHECK IF MIN AND MAX PAN0 HAS BEEN WELL CALIBRATED 3 SECONDS LATER
+			//CHECK IF MIN AND MAX PAN0 HAS BEEN WELL CALIBRATED, 3 SECONDS LATER
 			if(pwmPanState == MIN_PWMPAN0_FOUND || pwmPanState == MAX_PWMPAN0_FOUND) {
 				if(millis() - servoPanTimer > 3000){
 					trackerPosition.heading = getHeading();
 					// due to interference the magnetometer could oscillate while the servo is stopped
 					deltaHeading = calculateDeltaHeading(trackerPosition.heading,targetPosition.heading);
-					if (deltaHeading > 50){
+					// reduced from >5 degrees to >=3degree
+					if (deltaHeading >= 30){
 						// SERVO IS STILL MOVING
 						targetPosition.heading = trackerPosition.heading;
 						if(pwmPanState == MIN_PWMPAN0_FOUND) {
@@ -1521,15 +1645,15 @@ void updateCalibratePan()
 						} else if(pwmPanState == MAX_PWMPAN0_FOUND) {
 							// CALIBRATION FIHISHED WITH SUCCESS
 							pwmPanState = PWMPAN0_CALCULATED_WITH_SUCCESS;
-							masterConfig.mag_calibrated = 1;
+							masterConfig.mag_calibrated = 1;  			// WHY ? 
 							masterConfig.pan0_calibrated = 1;
 							DISABLE_PROTOCOL(TP_CALIBRATING_PAN0);
 							masterConfig.min_pan_speed = (uint16_t)(maxPwmPan - minPwmPan)/2.0f;
 							masterConfig.pan0 = minPwmPan + masterConfig.min_pan_speed;
-							printf("Calibration has finished with success:\n");
+							printf("Pan calibration has finished successfully:\n");
 							printf("  set pan0=%d\n", masterConfig.pan0);
 							printf("  set min_pan_speed=%d\n", masterConfig.min_pan_speed);
-							printf("  set pan0_calibrated=%d\n", masterConfig.mag_calibrated);
+							printf("  set pan0_calibrated=%d\n", masterConfig.pan0_calibrated);
 							saveConfigAndNotify();
 							// ACTIVATE MAX PWMPAN CALCULATION
 							/*ENABLE_PROTOCOL(TP_CALIBRATING_MAXPAN);
@@ -1544,12 +1668,7 @@ void updateCalibratePan()
 
 			}
     	}
-
-
-
     }
-
-
     /*// CALIBRATE MAX PAN
 	if(PROTOCOL(TP_CALIBRATING_MAXPAN) && !PROTOCOL(TP_CALIBRATING_MAG)) {
 		trackerPosition.heading = getHeading();
@@ -1689,4 +1808,17 @@ void servosInit(void)
 {
 	pwmWriteServo(masterConfig.pan_pin, masterConfig.pan0);
 	pwmWriteServo(masterConfig.tilt_pin, masterConfig.tilt0);
+}
+
+// called by compass.c, keep masterConfig updates in main.c
+void setPanInverted(bool invert)
+{
+	if (invert) {
+		masterConfig.pan_inverted = 1;
+		printf("Set pan_inverted=1\n");
+	}
+	else {
+		masterConfig.pan_inverted = 0;
+		printf("Set pan_inverted=0\n");
+	}
 }

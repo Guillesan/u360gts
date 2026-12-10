@@ -77,11 +77,11 @@ void i2cInit(I2CDevice index)
 bool i2cWriteBuffer(uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data)
 {
     i2c_master_dev_handle_t dev = get_or_add_device(addr_);
-    if (!dev || len_ > 64) {
+    if (!dev || len_ > 160) {
         i2cErrorCount++;
         return false;
     }
-    uint8_t buf[65];
+    uint8_t buf[161];
     buf[0] = reg_;
     if (len_ > 0 && data) {
         memcpy(&buf[1], data, len_);
@@ -117,4 +117,11 @@ bool i2cRead(uint8_t addr_, uint8_t reg, uint8_t len, uint8_t *buf)
 uint16_t i2cGetErrorCounter(void)
 {
     return i2cErrorCount;
+}
+
+// Address-only probe (START + address + ACK + STOP), used by CLI i2c_scan
+bool i2cProbe(uint8_t addr)
+{
+    if (!ext_i2c_bus) return false;
+    return i2c_master_probe(ext_i2c_bus, addr, 20) == ESP_OK;
 }

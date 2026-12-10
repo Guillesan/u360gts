@@ -93,6 +93,8 @@
 uint8_t cliMode = 0;
 uint16_t SERVOTEST_HEADING = 0;
 uint8_t SERVOTEST_TILT = 0;
+uint8_t headingEchoActive = 0;	// (re)started by every `heading` command; consumed in tracker_loop()
+uint32_t headingEchoStartMs = 0;
 
 #ifdef USE_CLI
 
@@ -144,6 +146,7 @@ static void cliGpsPassthrough(char *cmdline);
 
 static void cliHelp(char *cmdline);
 static void cliRssi();
+static void cliI2cScan(char *cmdline);
 /*static void cliMap(char *cmdline);
 
 #ifdef LED_STRIP
@@ -326,7 +329,8 @@ const clicmd_t cmdTable[] = {
 	CLI_COMMAND_DEF("heading", "move pan servo to degrees (0 - 360)", "<degrees>", cliMovePanServo),
 	CLI_COMMAND_DEF("tilt", "move tilt servo to degrees (0 - 90)", "<degrees>", cliMoveTiltServo),
 	CLI_COMMAND_DEF("boot mode", "restart the board to boot mode for load a new version of the firmware", NULL, cliBootMode),
-	CLI_COMMAND_DEF("rssi", "show rssi status", NULL, cliRssi)
+	CLI_COMMAND_DEF("rssi", "show rssi status", NULL, cliRssi),
+	CLI_COMMAND_DEF("i2c_scan", "scan I2C bus for connected devices", NULL, cliI2cScan)
 };
 #define CMD_COUNT (sizeof(cmdTable) / sizeof(clicmd_t))
 
@@ -757,8 +761,8 @@ const clivalue_t valueTable[] = {
     { "telemetry_min_sats",         VAR_UINT8  | MASTER_VALUE, &masterConfig.telemetry_min_sats, .config.minmax = { 0,  20 } },
 	{ "telemetry_provider",			VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, &masterConfig.telemetry_provider, .config.lookup = {TABLE_TELEMETRY_PROVIDER} },
 	{ "telemetry_home"	,			VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, &masterConfig.telemetry_home, .config.lookup = {TABLE_TELEMETRY_HOME} },
-    { "telemetry_altitude_priority",   VAR_UINT8 | HIDDEN_VALUE | MODE_LOOKUP, &masterConfig.altitude_priority, .config.lookup = {TABLE_ALTITUDE_PRIORITY} },
-    { "telemetry_inversion",        VAR_UINT8  | HIDDEN_VALUE | MODE_LOOKUP,  &masterConfig.telemetryConfig.telemetry_inversion, .config.lookup = { TABLE_OFF_ON } },
+    { "telemetry_altitude_priority",   VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, &masterConfig.altitude_priority, .config.lookup = {TABLE_ALTITUDE_PRIORITY} },
+    { "telemetry_inversion",        VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP,  &masterConfig.telemetryConfig.telemetry_inversion, .config.lookup = { TABLE_OFF_ON } },
 	//{ "gps_port",      		   	VAR_UINT8  | MASTER_VALUE, &masterConfig.serialConfig.portConfigs[0].msp_baudrateIndex, .config.minmax = { 0,  4 } },
 	{ "start_tracking_distance",   	VAR_UINT8  | MASTER_VALUE, &masterConfig.start_tracking_distance, .config.minmax = { 0,  100 } },
 	{ "start_tracking_altitude",   	VAR_UINT8  | MASTER_VALUE, &masterConfig.start_tracking_altitude, .config.minmax = { 0,  100 } },
@@ -769,7 +773,8 @@ const clivalue_t valueTable[] = {
 	{ "eps_frequency",     			VAR_UINT16 | MASTER_VALUE, &masterConfig.eps_frequency, .config.minmax = { 100,  1000 } },
     { "eps_interpolation",   	    VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, &masterConfig.eps_interpolation, .config.lookup = { TABLE_OFF_ON } },
 	{ "eps_interpolation_points",   VAR_UINT8 | MASTER_VALUE, &masterConfig.eps_interpolation_points, .config.minmax = { 2,  10 } },
-	{ "max_speed_filter",   	    VAR_UINT8 | MASTER_VALUE, &masterConfig.max_speed_filter, .config.minmax = { 0,  255 } }
+	{ "max_speed_filter",   	    VAR_UINT8 | MASTER_VALUE, &masterConfig.max_speed_filter, .config.minmax = { 0,  255 } },
+	{ "oled_type",   	            VAR_UINT8 | MASTER_VALUE, &masterConfig.oled_type, .config.minmax = { 0,  1 } }
 };
 
 #define VALUE_COUNT (sizeof(valueTable) / sizeof(clivalue_t))
@@ -1850,6 +1855,7 @@ void cliEnter(serialPort_t *serialPort)
 static void cliExit(char *cmdline)
 {
 	DISABLE_PROTOCOL(TP_SERVOTEST);
+	headingEchoActive = 0;	// issue #168: stop the periodic heading echo
 	ENABLE_PROTOCOL(masterConfig.telemetry_protocol);
 
     UNUSED(cmdline);
@@ -2467,6 +2473,43 @@ static void cliStatus(char *cmdline)
     printf("Cycle Time: %d, I2C Errors: %d, config size: %d\r\n", cycleTime, i2cErrorCounter, sizeof(master_t));
 }
 
+static void cliI2cScan(char *cmdline)
+{
+    UNUSED(cmdline);
+
+#ifdef USE_I2C
+    uint8_t addr;
+    uint8_t devicesFound = 0;
+
+    printf("Scanning I2C bus...\r\n");
+
+    for (addr = 0x03; addr <= 0x77; addr++) {
+        if (i2cProbe(addr)) {
+            const char *known = NULL;
+
+            switch (addr) {
+                case 0x0C: known = "AK8963/AK8975"; break;
+                case 0x0D: known = "QMC5883L"; break;
+                case 0x1E: known = "HMC5883L"; break;
+            }
+
+            devicesFound++;
+            if (known != NULL)
+                printf("I2C device found at 0x%02X (%s)\r\n", addr, known);
+            else
+                printf("I2C device found at 0x%02X\r\n", addr);
+        }
+    }
+
+    if (devicesFound == 0)
+        printf("No I2C devices found\r\n");
+    else
+        printf("%d I2C device(s) found\r\n", devicesFound);
+#else
+    printf("I2C is not compiled for this target\r\n");
+#endif
+}
+
 /*#ifdef USE_SERIAL_1WIRE
 static void cliUSB1Wire(char *cmdline)
 {
@@ -2527,6 +2570,8 @@ static void cliMovePanServo(char *cmdline)
 			printf("Moving pan servo to %u deg.\r\n", degrees);
 			SERVOTEST_HEADING=degrees;
 			ENABLE_SERVO(SERVOPAN_MOVE);
+			headingEchoActive = 1;	// issue #168: echo the heading while the tracker moves to it
+			headingEchoStartMs = millis();
     	}
     	else {
     		printf("Angle %u is out of range.\r\n",degrees);

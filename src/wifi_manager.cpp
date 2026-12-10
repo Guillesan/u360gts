@@ -5,6 +5,7 @@
 #include "wifi_manager.h"
 
 extern "C" void esp32_udp_telemetry_push(const uint8_t *data, size_t len);
+extern "C" uint8_t cliMode;
 
 #define ELRS_SSID "ExpressLRS TX Backpack 0D213D"
 #define ELRS_PASS "expresslrs"
@@ -51,15 +52,22 @@ static volatile uint8_t staLastReason = 0;
 static void wifi_event_handler(WiFiEvent_t event, WiFiEventInfo_t info)
 {
     switch (event) {
-        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
             staDisconnects++;
             staLastReason = info.wifi_sta_disconnected.reason;
+            // Keep the USB console (shared with the CLI) quiet: no logs in CLI
+            // mode, and while searching for the link AP log at most every 30 s
+            static uint32_t lastLogMs = 0;
+            bool wasLinked = staWasConnected;
+            if (cliMode || (!wasLinked && (millis() - lastLogMs) < 30000)) break;
+            lastLogMs = millis();
             Serial.printf("[wifi] STA lost: reason=%u (%s) rssi=%d t=%lus n=%lu\n",
                           (unsigned)info.wifi_sta_disconnected.reason,
                           WiFi.disconnectReasonName((wifi_err_reason_t)info.wifi_sta_disconnected.reason),
                           (int)info.wifi_sta_disconnected.rssi,
                           (unsigned long)(millis() / 1000), (unsigned long)staDisconnects);
             break;
+        }
         case ARDUINO_EVENT_WIFI_AP_STACONNECTED:
             Serial.printf("[wifi] AP client joined (%d)\n", (int)WiFi.softAPgetStationNum());
             break;
