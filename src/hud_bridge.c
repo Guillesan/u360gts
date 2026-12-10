@@ -63,12 +63,13 @@ void hud_start_cal_pan(void)
 
 bool hud_is_calibrating_mag(void)
 {
-    return STATE(CALIBRATE_MAG) != 0;
+    // Upstream 11.5+: CALIBRATE_MAG only triggers; the run is TP_CALIBRATING_MAG
+    return STATE(CALIBRATE_MAG) || PROTOCOL(TP_CALIBRATING_MAG);
 }
 
 bool hud_is_calibrating_pan(void)
 {
-    return STATE(CALIBRATE_PAN) != 0;
+    return STATE(CALIBRATE_PAN) || PROTOCOL(TP_CALIBRATING_PAN0) || PROTOCOL(TP_CALIBRATING_MAXPAN);
 }
 
 bool hud_has_mag(void)

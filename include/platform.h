@@ -41,7 +41,11 @@ static inline uint8_t GPIO_ReadInputDataBit(GPIO_TypeDef *port, uint16_t pin) {
 #define U_ID_0 ((uint32_t)0x32503401)
 #define U_ID_1 ((uint32_t)0x47554954)
 #define U_ID_2 ((uint32_t)0x55333630)
+#if defined(ESP32S3)
+#define SystemCoreClock 240000000UL
+#else
 #define SystemCoreClock 360000000UL
+#endif
 
 #ifndef __disable_irq
 #define __disable_irq()

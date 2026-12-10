@@ -55,7 +55,7 @@ void enableProtocolDetection(uint16_t default_protocol) {
 	current_protocol=0;
 
 	//set default protocol
-	for(uint8_t i=0; i < sizeof(protocols) / sizeof(uint8_t); i++){
+	for(uint8_t i=0; i < sizeof(protocols) / sizeof(uint16_t); i++){
 	    if(protocols[i] == default_protocol){
 	        current_protocol = i;
 	        break;
@@ -89,6 +89,9 @@ void protocolDetectionParser(uint8_t c)
       if(current_protocol >= sizeof(protocols) / sizeof(uint16_t)) current_protocol = 0;
       protocolDetectionTimer = millis();
       gotFix = false;
+      // Each candidate gets its own fix budget: fixes counted for a previous
+      // protocol must not make the next candidate reach the latch threshold
+      protocol_fixes = 0;
     }
 
     switch(protocols[current_protocol]){
