@@ -9,7 +9,8 @@
 
 static i2c_master_bus_handle_t ext_i2c_bus = NULL;
 static uint16_t i2cErrorCount = 0;
-static uint32_t i2cFreqHz = 400000;
+static int i2cLastErr = 0;
+static uint32_t i2cFreqHz = 50000;
 
 typedef struct {
     uint8_t addr;
@@ -48,7 +49,7 @@ static i2c_master_dev_handle_t get_or_add_device(uint8_t addr7)
 
 void i2cSetOverclock(uint8_t OverClock)
 {
-    i2cFreqHz = OverClock ? 400000 : 100000;
+    i2cFreqHz = OverClock ? 400000 : 50000;
 }
 
 void i2cInit(I2CDevice index)
@@ -86,9 +87,13 @@ bool i2cWriteBuffer(uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data)
     if (len_ > 0 && data) {
         memcpy(&buf[1], data, len_);
     }
-    esp_err_t err = i2c_master_transmit(dev, buf, (size_t)(len_ + 1), 20);
+    esp_err_t err = i2c_master_transmit(dev, buf, (size_t)(len_ + 1), 50);
+    i2cLastErr = (int)err;
     if (err != ESP_OK) {
         i2cErrorCount++;
+        if (err == ESP_ERR_TIMEOUT && ext_i2c_bus) {
+            i2c_master_bus_reset(ext_i2c_bus);
+        }
         return false;
     }
     return true;
@@ -106,9 +111,41 @@ bool i2cRead(uint8_t addr_, uint8_t reg, uint8_t len, uint8_t *buf)
         i2cErrorCount++;
         return false;
     }
-    esp_err_t err = i2c_master_transmit_receive(dev, &reg, 1, buf, len, 20);
+    esp_err_t err = i2c_master_transmit_receive(dev, &reg, 1, buf, len, 50);
+    i2cLastErr = (int)err;
     if (err != ESP_OK) {
         i2cErrorCount++;
+        if (err == ESP_ERR_TIMEOUT && ext_i2c_bus) {
+            i2c_master_bus_reset(ext_i2c_bus);
+        }
+        return false;
+    }
+    return true;
+}
+
+bool i2cReadStopStart(uint8_t addr_, uint8_t reg, uint8_t len, uint8_t *buf)
+{
+    i2c_master_dev_handle_t dev = get_or_add_device(addr_);
+    if (!dev || !buf || len == 0) {
+        i2cErrorCount++;
+        return false;
+    }
+    esp_err_t err = i2c_master_transmit(dev, &reg, 1, 50);
+    i2cLastErr = (int)err;
+    if (err != ESP_OK) {
+        i2cErrorCount++;
+        if (err == ESP_ERR_TIMEOUT && ext_i2c_bus) {
+            i2c_master_bus_reset(ext_i2c_bus);
+        }
+        return false;
+    }
+    err = i2c_master_receive(dev, buf, len, 50);
+    i2cLastErr = (int)err;
+    if (err != ESP_OK) {
+        i2cErrorCount++;
+        if (err == ESP_ERR_TIMEOUT && ext_i2c_bus) {
+            i2c_master_bus_reset(ext_i2c_bus);
+        }
         return false;
     }
     return true;
@@ -117,6 +154,11 @@ bool i2cRead(uint8_t addr_, uint8_t reg, uint8_t len, uint8_t *buf)
 uint16_t i2cGetErrorCounter(void)
 {
     return i2cErrorCount;
+}
+
+int i2cGetLastError(void)
+{
+    return i2cLastErr;
 }
 
 // Address-only probe (START + address + ACK + STOP), used by CLI i2c_scan

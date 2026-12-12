@@ -365,23 +365,25 @@ static void render_hud_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     draw_text(cx - 6, cy + r + 6, "S", C_GRAY, 2);
     draw_text(cx - r - 18, cy - 6, "W", C_GRAY, 2);
 
-    int hdg = getHeading();
-    bool magValid = hud_has_mag() && hdg >= 0 && hdg < 360;
+    int hdg10 = getHeading(); // tenths of a degree (0..3599)
+    bool magValid = hud_has_mag() && hdg10 >= 0 && hdg10 < 3600;
+    float hdgDeg = hdg10 * 0.1f;
     if (magValid) {
-        float hdgRad = hdg * 3.1415926f / 180.0f;
+        float hdgRad = hdgDeg * 3.1415926f / 180.0f;
         draw_line(cx, cy, cx + (int)(sinf(hdgRad) * (r - 12)), cy - (int)(cosf(hdgRad) * (r - 12)), C_CYAN, 4);
     }
 
-    float brgRad = targetPosition.heading * 3.1415926f / 180.0f;
+    float brgDeg = (targetPosition.heading % 3600) * 0.1f;
+    float brgRad = brgDeg * 3.1415926f / 180.0f;
     draw_line(cx, cy, cx + (int)(sinf(brgRad) * (r - 6)), cy - (int)(cosf(brgRad) * (r - 6)), C_AMBER, 4);
     fill_rect(cx - 5, cy - 5, 10, 10, C_WHITE);
 
     char buf[32];
-    if (magValid) snprintf(buf, sizeof(buf), "%3d DEG", hdg);
+    if (magValid) snprintf(buf, sizeof(buf), "%3d DEG", hdg10 / 10);
     else snprintf(buf, sizeof(buf), "NO MAG");
     draw_card(16, 360, 218, 92, "TRACKER HDG", buf, magValid ? C_CYAN : C_RED);
 
-    snprintf(buf, sizeof(buf), "%3u DEG", (unsigned)targetPosition.heading);
+    snprintf(buf, sizeof(buf), "%3u DEG", (unsigned)((targetPosition.heading % 3600) / 10));
     draw_card(246, 360, 218, 92, "TARGET BRG", buf, C_AMBER);
 
     snprintf(buf, sizeof(buf), "%2d DEG", (int)tiltTarget);
