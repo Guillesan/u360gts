@@ -13,6 +13,10 @@ extern void esp32_usb_begin(void);
 extern uint8_t esp32_usb_available(void);
 extern uint8_t esp32_usb_read(void);
 extern void esp32_usb_write(uint8_t ch);
+// Wi-Fi CLI (TCP port 23) in wifi_manager.cpp
+extern uint8_t esp32_tcp_available(void);
+extern uint8_t esp32_tcp_read(void);
+extern void esp32_tcp_write(uint8_t ch);
 extern void esp32_usb_print(const char *str);
 extern void esp32_udp_out_write(uint8_t ch);
 extern uint8_t cliMode;
@@ -132,8 +136,9 @@ void uartWrite(serialPort_t *instance, uint8_t ch)
     }
     uart_write_bytes(u->uartNum, (const char *)&ch, 1);
     if (u->uartNum == UART_NUM_1) {
-        // Mirror tracker port (CLI / configurator / printf) on the USB-C CDC
+        // Mirror tracker port (CLI / configurator / printf) on USB-C and Wi-Fi CLI
         esp32_usb_write(ch);
+        esp32_tcp_write(ch);
     }
 }
 
@@ -145,6 +150,7 @@ uint8_t uartTotalRxBytesWaiting(serialPort_t *instance)
     uart_get_buffered_data_len(u->uartNum, &len);
     if (u->uartNum == UART_NUM_1) {
         len += esp32_usb_available();
+        len += esp32_tcp_available();
         len += udp_ring_count();
     }
     return (len > 255) ? 255 : (uint8_t)len;
@@ -164,6 +170,9 @@ uint8_t uartRead(serialPort_t *instance)
         // USB-C input first so CLI commands ('RRR', set, save...) arrive contiguous
         if (esp32_usb_available()) {
             return esp32_usb_read();
+        }
+        if (esp32_tcp_available()) {
+            return esp32_tcp_read();
         }
         if (udpRxHead != udpRxTail) {
             uint8_t ch = udpRxBuf[udpRxTail];

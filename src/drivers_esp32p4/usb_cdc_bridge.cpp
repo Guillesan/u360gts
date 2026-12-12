@@ -22,12 +22,12 @@ uint8_t esp32_usb_read(void) {
 }
 void esp32_usb_write(uint8_t ch) {
     // HWCDC only when a host has the port open, so writes never block
-    if (Serial) Serial.write(ch);
+    Serial.write(ch); // non-blocking (setTxTimeoutMs(0))
     Serial0.write(ch);
 }
 void esp32_usb_print(const char *str) {
     if (!str) return;
-    if (Serial) Serial.print(str);
+    Serial.print(str);
     Serial0.print(str);
 }
 }

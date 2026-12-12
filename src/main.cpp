@@ -20,6 +20,7 @@ static uint32_t lastHudMs = 0;
 void setup()
 {
     Serial.begin(115200);
+    Serial.setTxTimeoutMs(0); // never block, and never drop CLI output while the host opens the port
     Serial0.begin(115200); // UART0 / USB-UART bridge (CLI mirror)
     delay(200);
     Serial.printf("[u360gts-p4] Booting... reset_reason=%d\n", (int)esp_reset_reason());
