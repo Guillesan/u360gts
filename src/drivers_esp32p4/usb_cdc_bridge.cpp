@@ -14,7 +14,7 @@ uint8_t esp32_usb_read(void) {
 }
 void esp32_usb_write(uint8_t ch) {
     // Only when a host has the CDC port open, so writes never block
-    if (Serial) Serial.write(ch);
+    Serial.write(ch); // non-blocking (setTxTimeoutMs(0))
 }
 void esp32_usb_print(const char *str) {
     if (str) Serial.print(str);

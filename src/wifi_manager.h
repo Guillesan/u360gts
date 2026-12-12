@@ -28,3 +28,5 @@ float wifi_mgr_get_txpower_dbm(void);
 float wifi_mgr_cycle_txpower(void);
 uint32_t wifi_mgr_get_sta_drops(void);
 uint8_t wifi_mgr_get_sta_last_reason(void);
+uint16_t wifi_mgr_get_cli_port(void);
+bool wifi_mgr_cli_client_connected(void);

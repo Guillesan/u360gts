@@ -88,6 +88,75 @@ static uint32_t lastReconnectAttemptMs = 0;
 static bool wifiStarted = false;
 
 static WiFiUDP udpOut;
+
+// ---------------------------------------------------------------------------
+// Wi-Fi CLI: TCP server on port 23 (own AP and link network). Bytes are merged
+// into the tracker port (UART1) like USB-C, so "RRR" + CLI commands and the
+// u360gts-configurator work over Wi-Fi.
+// ---------------------------------------------------------------------------
+#define TCP_CLI_PORT 23
+static WiFiServer tcpCliServer(TCP_CLI_PORT);
+static WiFiClient tcpCli;
+static bool tcpServerStarted = false;
+static uint8_t tcpRx[512];
+static volatile uint16_t tcpRxHead = 0, tcpRxTail = 0;
+static uint8_t tcpTx[1024];
+static uint16_t tcpTxLen = 0;
+
+extern "C" uint8_t esp32_tcp_available(void)
+{
+    uint16_t n = (uint16_t)((tcpRxHead - tcpRxTail) & (sizeof(tcpRx) - 1));
+    return n > 255 ? 255 : (uint8_t)n;
+}
+
+extern "C" uint8_t esp32_tcp_read(void)
+{
+    if (tcpRxHead == tcpRxTail) return 0;
+    uint8_t c = tcpRx[tcpRxTail];
+    tcpRxTail = (uint16_t)((tcpRxTail + 1) & (sizeof(tcpRx) - 1));
+    return c;
+}
+
+extern "C" void esp32_tcp_write(uint8_t ch)
+{
+    if (!tcpCli || !tcpCli.connected()) return;
+    if (tcpTxLen >= sizeof(tcpTx)) {
+        // Long CLI output (set / dump): flush synchronously, never drop bytes
+        tcpCli.write(tcpTx, tcpTxLen);
+        tcpTxLen = 0;
+    }
+    tcpTx[tcpTxLen++] = ch;
+}
+
+static void tcp_cli_loop(void)
+{
+    if (!tcpServerStarted) {
+        tcpCliServer.begin();
+        tcpCliServer.setNoDelay(true);
+        tcpServerStarted = true;
+    }
+    WiFiClient incoming = tcpCliServer.accept();
+    if (incoming) {
+        if (tcpCli && tcpCli.connected()) tcpCli.stop(); // newest client wins
+        tcpCli = incoming;
+        tcpCli.setNoDelay(true);
+        tcpRxHead = tcpRxTail = 0;
+        tcpTxLen = 0;
+        Serial.printf("[wifi] CLI client %s\n", tcpCli.remoteIP().toString().c_str());
+    }
+    if (!tcpCli) return;
+    if (!tcpCli.connected()) { tcpCli.stop(); tcpTxLen = 0; return; }
+    while (tcpCli.available()) {
+        uint16_t next = (uint16_t)((tcpRxHead + 1) & (sizeof(tcpRx) - 1));
+        if (next == tcpRxTail) break;
+        tcpRx[tcpRxHead] = (uint8_t)tcpCli.read();
+        tcpRxHead = next;
+    }
+    if (tcpTxLen) {
+        tcpCli.write(tcpTx, tcpTxLen);
+        tcpTxLen = 0;
+    }
+}
 static uint8_t udpOutBuf[512];
 static size_t udpOutLen = 0;
 static uint32_t udpOutLastByteMs = 0;
@@ -141,7 +210,7 @@ void wifi_mgr_reconnect(void)
         WiFi.setSleep(false);
 #endif
         WiFi.setTxPower(txLevels[txIdx]);
-        WiFi.setAutoReconnect(true);
+        WiFi.setAutoReconnect(false); // manual spaced retries so STA scans don't starve SoftAP
         if (apWanted) {
             WiFi.softAPConfig(AP_IP, AP_IP, AP_MASK);
             apStarted = WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
@@ -179,6 +248,7 @@ void wifi_mgr_loop(void)
     if (!wifiStarted) return;
 
     uint32_t now = millis();
+    tcp_cli_loop();
     bool staConnected = (WiFi.status() == WL_CONNECTED);
     if (staConnected != staWasConnected) {
         staWasConnected = staConnected;
@@ -188,6 +258,7 @@ void wifi_mgr_loop(void)
                           WiFi.localIP().toString().c_str(), AP_SSID, (int)WiFi.channel());
         } else {
             Serial.println("[wifi] STA disconnected");
+            lastReconnectAttemptMs = (now > 12000) ? (now - 12000) : 0;
         }
     }
     udp_out_flush();
@@ -220,8 +291,15 @@ void wifi_mgr_loop(void)
         }
     } else if (now - lastLoopMs >= 100) {
         lastLoopMs = now;
-        if (now - lastReconnectAttemptMs >= 10000) {
-            wifi_mgr_reconnect();
+        // Pause STA scanning while in CLI mode or while a Wi-Fi CLI client is connected.
+        // Otherwise retry every 15s (leaving ~13s quiet on SoftAP channel for macOS/Android WPA2).
+        if (!cliMode && !(tcpCli && tcpCli.connected()) && (now - lastReconnectAttemptMs >= 15000)) {
+            if (currentTarget == WIFI_TARGET_ELRS) {
+                WiFi.begin(ELRS_SSID, ELRS_PASS);
+            } else {
+                WiFi.begin(MLRS_SSID, MLRS_PASS);
+            }
+            lastReconnectAttemptMs = now;
         }
     }
 }
@@ -325,4 +403,14 @@ uint32_t wifi_mgr_get_sta_drops(void)
 uint8_t wifi_mgr_get_sta_last_reason(void)
 {
     return staLastReason;
+}
+
+uint16_t wifi_mgr_get_cli_port(void)
+{
+    return TCP_CLI_PORT;
+}
+
+bool wifi_mgr_cli_client_connected(void)
+{
+    return tcpCli && tcpCli.connected();
 }

@@ -28,6 +28,7 @@ static void battery_sample(void)
 void setup()
 {
     Serial.begin(115200);
+    Serial.setTxTimeoutMs(0); // never block, and never drop CLI output while the host opens the port
     delay(200);
     Serial.printf("[u360gts-thmi] Booting... reset_reason=%d\n", (int)esp_reset_reason());
 
