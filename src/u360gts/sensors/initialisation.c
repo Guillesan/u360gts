@@ -200,7 +200,7 @@ bool fakeAccDetect(acc_t *acc)
 
 bool detectGyro(void)
 {
-#ifdef BLUEPILL
+#if defined(BLUEPILL) || defined(ESP32P4) || defined(ESP32S3)
 	return false;
 #else
     gyroSensor_e gyroHardware = GYRO_DEFAULT;
@@ -666,7 +666,7 @@ retry:
 
 void reconfigureAlignment(sensorAlignmentConfig_t *sensorAlignmentConfig)
 {
-#ifdef BLUEPILL
+#if defined(BLUEPILL) || defined(ESP32P4) || defined(ESP32S3)
     //do nothing
 #else
 	if (sensorAlignmentConfig->gyro_align != ALIGN_DEFAULT) {
@@ -684,7 +684,7 @@ void reconfigureAlignment(sensorAlignmentConfig_t *sensorAlignmentConfig)
 bool sensorsAutodetect(sensorAlignmentConfig_t *sensorAlignmentConfig, uint16_t gyroLpf, uint8_t accHardwareToUse, uint8_t magHardwareToUse, uint8_t baroHardwareToUse, int16_t magDeclinationFromConfig)
 {
     int16_t deg, min;
-#ifdef BLUEPILL
+#if defined(BLUEPILL) || defined(ESP32P4) || defined(ESP32S3)
     //do nothing
 #else
     memset(&acc, 0, sizeof(acc));
@@ -709,7 +709,7 @@ bool sensorsAutodetect(sensorAlignmentConfig_t *sensorAlignmentConfig, uint16_t 
     detectAcc(accHardwareToUse);
 #endif
 
-#ifdef BLUEPILL
+#if defined(BLUEPILL) || defined(ESP32P4) || defined(ESP32S3)
     //do nothing
 #else
     detectBaro(baroHardwareToUse);
@@ -717,7 +717,7 @@ bool sensorsAutodetect(sensorAlignmentConfig_t *sensorAlignmentConfig, uint16_t 
 
 
     // Now time to init things, acc first
-#ifdef BLUEPILL
+#if defined(BLUEPILL) || defined(ESP32P4) || defined(ESP32S3)
     //do nothing
 #else
     if (sensors(SENSOR_ACC))

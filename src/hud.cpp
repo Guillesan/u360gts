@@ -376,23 +376,25 @@ static void render_hud_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     draw_text(cx - 3, cy + r + 3, "S", C_GRAY, 1);
     draw_text(cx - r - 9, cy - 3, "W", C_GRAY, 1);
 
-    int hdg = getHeading();
-    bool magValid = hud_has_mag() && hdg >= 0 && hdg < 360;
+    int hdg10 = getHeading(); // tenths of a degree (0..3599)
+    bool magValid = hud_has_mag() && hdg10 >= 0 && hdg10 < 3600;
+    float hdgDeg = hdg10 * 0.1f;
     if (magValid) {
-        float hdgRad = hdg * 3.1415926f / 180.0f;
+        float hdgRad = hdgDeg * 3.1415926f / 180.0f;
         draw_line(cx, cy, cx + (int)(sinf(hdgRad) * (r - 6)), cy - (int)(cosf(hdgRad) * (r - 6)), C_CYAN, 2);
     }
 
-    float brgRad = targetPosition.heading * 3.1415926f / 180.0f;
+    float brgDeg = (targetPosition.heading % 3600) * 0.1f;
+    float brgRad = brgDeg * 3.1415926f / 180.0f;
     draw_line(cx, cy, cx + (int)(sinf(brgRad) * (r - 3)), cy - (int)(cosf(brgRad) * (r - 3)), C_AMBER, 2);
     fill_rect(cx - 2, cy - 2, 5, 5, C_WHITE);
 
     char buf[32];
-    if (magValid) snprintf(buf, sizeof(buf), "%3d", hdg);
+    if (magValid) snprintf(buf, sizeof(buf), "%3d", hdg10 / 10);
     else snprintf(buf, sizeof(buf), "NO MAG");
     draw_card(144, 44, 82, 44, "HDG", buf, magValid ? C_CYAN : C_RED);
 
-    snprintf(buf, sizeof(buf), "%3u", (unsigned)targetPosition.heading);
+    snprintf(buf, sizeof(buf), "%3u", (unsigned)((targetPosition.heading % 3600) / 10));
     draw_card(232, 44, 82, 44, "BRG", buf, C_AMBER);
 
     snprintf(buf, sizeof(buf), "%2d", (int)tiltTarget);
@@ -580,7 +582,7 @@ static void render_diag_page(bool touched, bool tap, uint16_t tx, uint16_t ty)
     draw_rect(6, 22, 164, 164, C_BORDER);
 
     char line[48];
-    snprintf(line, sizeof(line), "MAG: %s HDG:%d", hud_has_mag() ? "OK" : "NO", getHeading());
+    snprintf(line, sizeof(line), "MAG: %s HDG:%d", hud_has_mag() ? "OK" : "NO", getHeading() / 10);
     draw_text(12, 30, line, hud_has_mag() ? C_GREEN : C_RED, 1);
 
     snprintf(line, sizeof(line), "I2C ERR:%u OFF:%d", (unsigned)i2cGetErrorCounter(), (int)hud_get_offset());

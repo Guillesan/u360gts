@@ -2491,6 +2491,10 @@ static void cliI2cScan(char *cmdline)
                 case 0x0C: known = "AK8963/AK8975"; break;
                 case 0x0D: known = "QMC5883L"; break;
                 case 0x1E: known = "HMC5883L"; break;
+                case 0x20:
+                case 0x21:
+                case 0x22:
+                case 0x23: known = "RM3100"; break;
             }
 
             devicesFound++;
