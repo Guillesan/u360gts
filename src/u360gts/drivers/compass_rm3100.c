@@ -200,9 +200,8 @@ bool rm3100Read(int16_t *magData)
     uint8_t status = 0;
     uint8_t buf[9];
 
-    magData[X] = 0;
-    magData[Y] = 0;
-    magData[Z] = 0;
+    // Never zero magData on failure: compass.c returns early and the HUD/PID
+    // would compute atan2(0,0) + offset (a bogus fixed heading).
 
     if (!rm3100ReadBytes(RM3100_REG_STATUS, 1, &status)) {
         rm3100ConsecI2cFail++;
