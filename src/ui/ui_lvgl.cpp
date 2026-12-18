@@ -528,6 +528,14 @@ static bool homeHoldActive = false;
 static void home_hold_cb(lv_timer_t *t)
 {
     (void)t;
+    // repeat_count == 1: LVGL destruye este timer al volver de la callback.
+    homeHoldTimer = nullptr;
+    // Cancelar el flash verde de 2 s si seguía activo sobre SET HOME para que
+    // flash_restore_cb no sobrescriba el borde rojo de RESET HOME!.
+    if (flashBtn == hud_btnHome) {
+        if (flashTimer) { lv_timer_del(flashTimer); flashTimer = nullptr; }
+        flashBtn = nullptr;
+    }
     // Umbral cruzado: feedback visual (equivalente a forceBorder del HUD).
     lv_label_set_text(ui_button_label(hud_btnHome), "RESET HOME!");
     btn_apply_style(hud_btnHome, C565(C_BORDER), false, true);
@@ -679,7 +687,7 @@ static void hud_update_cb(lv_timer_t *t)
     // Cards de telemetria (mismos formatos que render_hud_page)
     int hdg10 = getHeading(); // décimas de grado (0..3599)
     bool magValid = hud_has_mag() && hdg10 >= 0 && hdg10 < 3600;
-    int brg10 = (int)((targetPosition.heading % 3600) / 10);
+    int brg10 = (int)(targetPosition.heading % 3600); // décimas de grado (0..3599)
 
     if (magValid) snprintf(buf, sizeof(buf), "%3d DEG", hdg10 / 10);
     else snprintf(buf, sizeof(buf), "NO MAG");
@@ -687,7 +695,7 @@ static void hud_update_cb(lv_timer_t *t)
     lv_obj_set_style_text_color(ui_card_value(hud_cardHdg),
                                 magValid ? C565(C_CYAN) : C565(C_RED), LV_PART_MAIN);
 
-    snprintf(buf, sizeof(buf), "%3u DEG", (unsigned)brg10);
+    snprintf(buf, sizeof(buf), "%3u DEG", (unsigned)(brg10 / 10));
     lv_label_set_text(ui_card_value(hud_cardBrg), buf);
 
     snprintf(buf, sizeof(buf), "%2d DEG", (int)tiltTarget);
@@ -703,9 +711,9 @@ static void hud_update_cb(lv_timer_t *t)
     lv_label_set_text(ui_card_value(hud_cardPwm), buf);
 
     // Rosa: redraw solo si el rumbo o el bearing cambiaron >= 0.2 grados
-    float brgDeg = (targetPosition.heading % 3600) * 0.1f;
+    float brgDeg = brg10 * 0.1f;
     if (!roseBuf) return;
-    if (hdg_delta(hdg10, lastHdg10) >= 2 || abs(brg10 - lastBrg10) >= 2 ||
+    if (hdg_delta(hdg10, lastHdg10) >= 2 || hdg_delta(brg10, lastBrg10) >= 2 ||
         lastHdg10 < 0) {
         lastHdg10 = hdg10;
         lastBrg10 = brg10;
