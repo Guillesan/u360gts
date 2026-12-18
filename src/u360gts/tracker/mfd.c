@@ -20,14 +20,17 @@
  *
  */
 
-#include "config.h"
+#include <stdint.h>
+#include <stdbool.h>
+#include "config/config.h"
 #include "telemetry.h"
 
 
 int8_t alt_neg = 1;
-int16_t alt;
+static int16_t alt; // Fase 4: exclusiva de este fichero (colisionaba con frskyd/frskyx/rvosd)
 uint16_t mfd_distance;
-uint16_t azimuth;
+// Fase 4: estado RX del parser MFD (antes 'azimuth', que colisionaba con el buffer TX de telemetry/mfd.c)
+uint16_t mfd_rx_azimuth;
 
 uint8_t read_checksum = 125;
 uint8_t calc_checksum = 255;
@@ -37,7 +40,7 @@ uint16_t getDistance() {
 }
 
 uint16_t getAzimuth() {
-  return azimuth;
+  return mfd_rx_azimuth;
 }
 
 uint8_t state = 0;
@@ -62,9 +65,9 @@ void mfd_encodeTargetData(uint8_t c) {
     calc_checksum += c;
     return;
   } else if (c == 'A') {
-    //azimuth
+    //mfd_rx_azimuth
     state = 3;
-    azimuth = 0;
+    mfd_rx_azimuth = 0;
     calc_checksum += c;
     return;
   } else if (c == '*') {
@@ -93,25 +96,25 @@ void mfd_encodeTargetData(uint8_t c) {
     mfdTestMode = false;
     return;
   } else if (c == 'N') {
-    azimuth = 0;
+    mfd_rx_azimuth = 0;
     mfd_distance = 1000;
     telemetry_alt = 0;
     mfdTestMode = true;
     return;
   } else if (c == 'E') {
-    azimuth = 90;
+    mfd_rx_azimuth = 90;
     mfd_distance = 1000;
     telemetry_alt = 1000;
     mfdTestMode = true;
     return;
   } else if (c == 'S') {
-    azimuth = 180;
+    mfd_rx_azimuth = 180;
     mfd_distance = 0;
     telemetry_alt = 1000;
     mfdTestMode = true;
     return;
   } else if (c == 'W') {
-    azimuth = 270;
+    mfd_rx_azimuth = 270;
     mfd_distance = 1000;
     telemetry_alt = 0;
     mfdTestMode = true;
@@ -132,7 +135,7 @@ void mfd_encodeTargetData(uint8_t c) {
       alt = (alt * 10) + (c - 48);
       break;
     case 3:
-      azimuth = (azimuth * 10) + (c - 48);
+      mfd_rx_azimuth = (mfd_rx_azimuth * 10) + (c - 48);
       calc_checksum += c;
       break;
     case 4:

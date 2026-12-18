@@ -21,6 +21,12 @@ License along with this library; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
+#ifndef TRACKER_TINYGPS_H
+#define TRACKER_TINYGPS_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
 #define _GPS_VERSION 13 // software version of this library
 #define _GPS_MPH_PER_KNOT 1.15077945
 #define _GPS_MPS_PER_KNOT 0.51444444
@@ -42,39 +48,42 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define GPS_INVALID_SATELLITES 0xFF
 #define GPS_INVALID_HDOP 0xFFFFFFFF
 
-  static const float GPS_INVALID_F_ANGLE, GPS_INVALID_F_ALTITUDE, GPS_INVALID_F_SPEED;
+/* Las definiciones reales de estas variables viven en TinyGPS.c
+ * (antes eran definiciones tentativas en esta cabecera; Fase 1 del plan
+ * de refactorización). Las centinelas GPS_INVALID_F_* se movieron a
+ * TinyGPS.c como static const. */
 
   // properties
-  unsigned long _time, _new_time;
-  unsigned long _date, _new_date;
-  long _latitude, _new_latitude;
-  long _longitude, _new_longitude;
-  unsigned short _fixtype, _new_fixtype;
-  long _altitude, _new_altitude;
-  unsigned long  _speed, _new_speed;
-  unsigned long  _course, _new_course;
-  unsigned long  _hdop, _new_hdop;
-  unsigned short _numsats, _new_numsats;
+  extern unsigned long _time, _new_time;
+  extern unsigned long _date, _new_date;
+  extern long _latitude, _new_latitude;
+  extern long _longitude, _new_longitude;
+  extern unsigned short _fixtype, _new_fixtype;
+  extern long _altitude, _new_altitude;
+  extern unsigned long  _speed, _new_speed;
+  extern unsigned long  _course, _new_course;
+  extern unsigned long  _hdop, _new_hdop;
+  extern unsigned short _numsats, _new_numsats;
 
-  unsigned long _last_time_fix, _new_time_fix;
-  unsigned long _last_position_fix, _new_position_fix;
+  extern unsigned long _last_time_fix, _new_time_fix;
+  extern unsigned long _last_position_fix, _new_position_fix;
 
   // parsing state variables
-  uint8_t _parity;
-  bool _is_checksum_term;
-  char _term[15];
-  uint8_t _sentence_type;
-  uint8_t _term_number;
-  uint8_t _term_offset;
-  bool _gps_data_good;
-  uint8_t _fix_type;
+  extern uint8_t _parity;
+  extern bool _is_checksum_term;
+  extern char _term[15];
+  extern uint8_t _sentence_type;
+  extern uint8_t _term_number;
+  extern uint8_t _term_offset;
+  extern bool _gps_data_good;
+  extern uint8_t _fix_type;
 
 #ifndef _GPS_NO_STATS
   // statistics
-  unsigned long _encoded_characters;
-  unsigned short _good_sentences;
-  unsigned short _failed_checksum;
-  unsigned short _passed_checksum;
+  extern unsigned long _encoded_characters;
+  extern unsigned short _good_sentences;
+  extern unsigned short _failed_checksum;
+  extern unsigned short _passed_checksum;
 #endif
 
   /*bool encode(char c); // process one character received from GPS
@@ -123,7 +132,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
   static const char *cardinal(float course);
 
 #ifndef _GPS_NO_STATS
-  void stats(unsigned long *chars, unsigned short *good_sentences, unsigned short *failed_cs);
+  // Named TinyGPS_stats in this fork (TinyGPS.c); the original
+  // library's 'stats' name does not exist here.
+  void TinyGPS_stats(unsigned long *chars, unsigned short *sentences, unsigned short *failed_cs);
 #endif
 
   enum {_GPS_SENTENCE_GPGGA, _GPS_SENTENCE_GNGGA, _GPS_SENTENCE_GPRMC, _GPS_SENTENCE_OTHER};
@@ -138,4 +149,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
   bool gpsisdigit(char c);
   long gpsatol(const char *str);
   int gpsstrcmp(const char *str1, const char *str2);*/
+
+#endif // TRACKER_TINYGPS_H
 

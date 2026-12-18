@@ -195,6 +195,23 @@ void rm3100Init(void)
     }
 }
 
+static bool rm3100ReacquireAddr(void)
+{
+    for (uint8_t addr = RM3100_I2C_ADDR_MIN; addr <= RM3100_I2C_ADDR_MAX; addr++) {
+        if (addr == rm3100Addr) continue;
+        if (!i2cProbe(addr)) continue;
+        uint8_t revid = 0;
+        if ((i2cRead(addr, RM3100_REG_REVID, 1, &revid) ||
+             i2cReadStopStart(addr, RM3100_REG_REVID, 1, &revid)) &&
+            revid == RM3100_REVID_EXPECTED) {
+            printf("[rm3100] addr drifted 0x%02X -> 0x%02X\n", rm3100Addr, addr);
+            rm3100Addr = addr;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool rm3100Read(int16_t *magData)
 {
     uint8_t status = 0;
@@ -204,13 +221,19 @@ bool rm3100Read(int16_t *magData)
     // would compute atan2(0,0) + offset (a bogus fixed heading).
 
     if (!rm3100ReadBytes(RM3100_REG_STATUS, 1, &status)) {
-        rm3100ConsecI2cFail++;
-        rm3100LogFailure("ST", 0);
-        if (rm3100HasLastValid && rm3100ConsecI2cFail < 5) {
-            memcpy(magData, rm3100LastMag, sizeof(rm3100LastMag));
-            return true;
+        // Floating AD0/AD1 pin can flip RM3100 between 0x20..0x23 at runtime;
+        // re-acquire the active address immediately on NACK.
+        if (rm3100ReacquireAddr() && rm3100ReadBytes(RM3100_REG_STATUS, 1, &status)) {
+            rm3100ConsecI2cFail = 0;
+        } else {
+            rm3100ConsecI2cFail++;
+            rm3100LogFailure("ST", 0);
+            if (rm3100HasLastValid && rm3100ConsecI2cFail < 5) {
+                memcpy(magData, rm3100LastMag, sizeof(rm3100LastMag));
+                return true;
+            }
+            return false;
         }
-        return false;
     }
     rm3100ConsecI2cFail = 0;
 

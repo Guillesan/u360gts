@@ -90,10 +90,15 @@ void thmi_display_init(void)
     gfx.fillScreen(0x0000);
 }
 
-void thmi_push_framebuffer(const uint16_t *fb)
+void thmi_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t *data)
 {
-    if (!fb) return;
-    gfx.pushImage(0, 0, LCD_V_RES, LCD_H_RES, fb);
+    if (!data || w <= 0 || h <= 0) return;
+    gfx.pushImage(x, y, w, h, data);
+}
+
+void thmi_set_flip180(bool flip)
+{
+    gfx.setRotation(flip ? 3 : 1);
 }
 
 bool thmi_get_touch(uint16_t *x, uint16_t *y)

@@ -20,10 +20,15 @@ You should have received a copy of the GNU Lesser General Public
 License along with this library; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "TinyGPS.h"
-#include "Arduino.h"
+// Fase 14 (P2-19): defines.h (antes Arduino.h, borrado) aporta
+// radians/degrees/sq/TWO_PI que usa este fichero.
+#include "defines.h"
+#include "platform.h"
+#include "drivers/system.h"
 
 #define COMBINE(sentence_type, term_number) (((unsigned)(sentence_type) << 5) | term_number)
 
@@ -34,6 +39,7 @@ unsigned long parse_decimal();
 unsigned long parse_degrees();
 bool term_complete();
 long gpsatol(const char *str);
+int gpsstrcmp(const char *str1, const char *str2);
 float distance_between (float lat1, float long1, float lat2, float long2);
 float course_to (float lat1, float long1, float lat2, float long2);
 const char *cardinal (float course);
@@ -53,12 +59,51 @@ bool gpsisdigit(char c);
 uint8_t get_sentence_type(void);
 
 
+/* Definiciones de las variables declaradas extern en TinyGPS.h.
+ * Antes eran definiciones tentativas en la cabecera (una copia common por
+ * cada fichero .c que la incluye); Fase 1 del plan de refactorización. */
+unsigned long _time, _new_time;
+unsigned long _date, _new_date;
+long _latitude, _new_latitude;
+long _longitude, _new_longitude;
+unsigned short _fixtype, _new_fixtype;
+long _altitude, _new_altitude;
+unsigned long  _speed, _new_speed;
+unsigned long  _course, _new_course;
+unsigned long  _hdop, _new_hdop;
+unsigned short _numsats, _new_numsats;
+
+unsigned long _last_time_fix, _new_time_fix;
+unsigned long _last_position_fix, _new_position_fix;
+
+// parsing state variables
+uint8_t _parity;
+bool _is_checksum_term;
+char _term[15];
+uint8_t _sentence_type;
+uint8_t _term_number;
+uint8_t _term_offset;
+bool _gps_data_good;
+uint8_t _fix_type;
+
+#ifndef _GPS_NO_STATS
+// statistics
+unsigned long _encoded_characters;
+unsigned short _good_sentences;
+unsigned short _failed_checksum;
+unsigned short _passed_checksum;
+#endif
+
 //
 // public methods
 //
-/*static const float GPS_INVALID_F_ANGLE = 1000.0;
+
+/* Centinelas de coma flotante: valores originales restaurados en la Fase 3
+ * del plan de refactorización (la cabecera los tenía a 0.0 al provenir de
+ * definiciones tentativas sin inicializador). */
+static const float GPS_INVALID_F_ANGLE = 1000.0;
 static const float GPS_INVALID_F_ALTITUDE = 1000000.0;
-static const float GPS_INVALID_F_SPEED = -1.0;*/
+static const float GPS_INVALID_F_SPEED = -1.0;
 
 bool TinyGPS_encode(char c)
 {
@@ -387,7 +432,7 @@ void f_get_position(float *latitude, float *longitude, unsigned long *fix_age)
   long lat, lon;
   get_position(&lat, &lon, fix_age);
   *latitude = lat == GPS_INVALID_ANGLE ? GPS_INVALID_F_ANGLE : (lat / 1000000.0);
-  *longitude = lat == GPS_INVALID_ANGLE ? GPS_INVALID_F_ANGLE : (lon / 1000000.0);
+  *longitude = lon == GPS_INVALID_ANGLE ? GPS_INVALID_F_ANGLE : (lon / 1000000.0);
 }
 
 uint8_t f_fixtype(void){
@@ -447,7 +492,7 @@ float f_speed_kmph(void)
 
 float f_hdop(void)
 {
-	_hdop == GPS_INVALID_HDOP ? GPS_INVALID_HDOP : _hdop / 100.0;
+	return _hdop == GPS_INVALID_HDOP ? GPS_INVALID_HDOP : _hdop / 100.0;
 }
 
 bool gpsisdigit(char c) {
